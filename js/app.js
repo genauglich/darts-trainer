@@ -1,0 +1,326 @@
+'use strict';
+const VERSION = '0.1.0';
+const KEY = 'darts.calib';          // gespeicherte Kalibrierung
+const KEY_CAM = 'darts.camera';     // Kamera wurde schon einmal erlaubt
+const VIEW_MM = 205;                // Frontalansicht zeigt ±205 mm
+
+const $ = id => document.getElementById(id);
+const stage = $('stage'), video = $('video'), photo = $('photo'), overlay = $('overlay'), frontal = $('frontal');
+const ctx = overlay.getContext('2d');
+
+const S = {
+  source: null,       // null | 'camera' | 'photo'
+  stream: null,
+  calib: load(),      // { pts: [[x,y] x4] (0..1 im Bild), portrait, at }
+  photoCalib: null,   // Kalibrierung fürs Testfoto, wird nicht gespeichert
+  editing: false,
+  pts: [],
+  drag: null,         // { i, id, x, y }
+  grid: true,
+  front: false,
+  tap: null,          // angetippte Stelle (mm) zur Kontrolle
+};
+
+function load() {
+  try { const c = JSON.parse(localStorage.getItem(KEY)); return c && c.pts && c.pts.length === 4 ? c : null; } catch { return null; }
+}
+
+/* ---------- Bildquelle ---------- */
+const media = () => S.source === 'photo' ? photo : video;
+const size = () => S.source === 'photo' ? [photo.naturalWidth, photo.naturalHeight] : [video.videoWidth, video.videoHeight];
+
+// Rechteck, in dem das Bild auf der Bühne liegt (object-fit: contain)
+function rect() {
+  const [w, h] = size(), W = stage.clientWidth, H = stage.clientHeight;
+  if (!w || !h) return null;
+  const s = Math.min(W / w, H / h);
+  return { x: (W - w * s) / 2, y: (H - h * s) / 2, w: w * s, h: h * s };
+}
+
+async function startCamera(auto) {
+  $('camError').hidden = true;
+  $('btnCamera').disabled = true;
+  try {
+    if (!navigator.mediaDevices) throw new Error('nocam');
+    stopCamera();
+    S.stream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+    });
+    S.stream.getVideoTracks()[0].addEventListener('ended', () => { if (S.source === 'camera') { S.source = null; endEdit(); render(); } });
+    video.srcObject = S.stream;
+    S.source = 'camera';
+    localStorage.setItem(KEY_CAM, '1');
+    render();
+    await video.play().catch(() => {});
+    keepAwake();
+  } catch (e) {
+    if (!auto) {
+      $('camError').hidden = false;
+      $('camError').textContent =
+        e.name === 'NotAllowedError' ? 'Die Kamera ist nicht freigegeben. Tippe nochmals und wähle «Erlauben». Kommt keine Frage: Einstellungen → Apps → Safari → Kamera → «Fragen» oder «Erlauben».'
+        : e.name === 'NotReadableError' ? 'Die Kamera wird gerade von einer anderen App benutzt. Schliess sie und versuch es nochmals.'
+        : 'Keine Kamera gefunden.';
+    }
+  }
+  $('btnCamera').disabled = false;
+  render();
+}
+
+function stopCamera() {
+  if (S.stream) S.stream.getTracks().forEach(t => t.stop());
+  S.stream = null;
+}
+
+// Bildschirm bleibt an, solange die Kamera läuft
+async function keepAwake() {
+  try { if (navigator.wakeLock && S.source === 'camera') await navigator.wakeLock.request('screen'); } catch { /* nicht schlimm */ }
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden || S.source !== 'camera') return;
+  const t = S.stream && S.stream.getVideoTracks()[0];
+  if (!t || t.readyState === 'ended') startCamera(true);
+  else { video.play().catch(() => {}); keepAwake(); }
+});
+
+$('btnCamera').onclick = () => startCamera(false);
+$('btnPhoto').onclick = () => {
+  if (S.source === 'photo') { S.source = null; S.photoCalib = null; endEdit(); render(); if (localStorage.getItem(KEY_CAM)) startCamera(true); }
+  else $('filePhoto').click();
+};
+$('filePhoto').onchange = e => {
+  const f = e.target.files[0]; e.target.value = '';
+  if (!f) return;
+  const url = URL.createObjectURL(f);
+  photo.onload = () => { URL.revokeObjectURL(url); stopCamera(); S.source = 'photo'; S.photoCalib = null; endEdit(); render(); };
+  photo.src = url;
+};
+
+/* ---------- Kalibrierung ---------- */
+const portrait = () => { const [w, h] = size(); return h > w; };
+function activeCalib() {
+  if (S.source === 'photo') return S.photoCalib;
+  return S.calib && size()[0] && S.calib.portrait === portrait() ? S.calib : null;
+}
+
+// Homographie: Scheibe (mm) → Bild (0..1)
+function boardToImage(pts) { return Board.validQuad(pts) ? Board.homography(Board.calPoints(), pts) : null; }
+function imageToBoard(pts) { return Board.validQuad(pts) ? Board.homography(pts, Board.calPoints()) : null; }
+
+function endEdit() { S.editing = false; S.pts = []; S.drag = null; S.tap = null; }
+
+$('btnCalib').onclick = () => { endEdit(); S.editing = true; S.front = false; render(); };
+$('btnCancel').onclick = () => { endEdit(); render(); };
+$('btnUndo').onclick = () => { S.pts.pop(); S.drag = null; render(); };
+$('btnSave').onclick = () => {
+  if (!boardToImage(S.pts)) return;
+  const c = { pts: S.pts.map(p => [...p]), portrait: portrait(), at: new Date().toISOString() };
+  if (S.source === 'photo') S.photoCalib = c;
+  else { S.calib = c; localStorage.setItem(KEY, JSON.stringify(c)); }
+  S.grid = true;
+  endEdit(); render();
+};
+$('btnGrid').onclick = () => { S.grid = !S.grid; render(); };
+$('btnFront').onclick = () => { S.front = !S.front; S.tap = null; render(); };
+
+const DRAG_GAIN = 0.4;  // Punkt bewegt sich langsamer als der Finger, damit man genau trifft
+const pos = e => { const b = stage.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; };
+
+overlay.addEventListener('pointerdown', e => {
+  const r = rect(); if (!r || S.drag) return;
+  const [x, y] = pos(e), n = [(x - r.x) / r.w, (y - r.y) / r.h];
+  if (!S.editing) return tapField(x, y, n);
+  // bestehenden Punkt in der Nähe greifen, sonst neuen setzen
+  let i = -1, best = 32;
+  S.pts.forEach((p, k) => { const d = Math.hypot(r.x + p[0] * r.w - x, r.y + p[1] * r.h - y); if (d < best) { best = d; i = k; } });
+  if (i < 0) {
+    if (S.pts.length === 4 || n[0] < 0 || n[0] > 1 || n[1] < 0 || n[1] > 1) return;
+    i = S.pts.push(n) - 1;
+  }
+  S.drag = { i, id: e.pointerId, x, y };
+  try { overlay.setPointerCapture(e.pointerId); } catch { /* egal */ }
+  render();
+});
+overlay.addEventListener('pointermove', e => {
+  if (!S.drag || e.pointerId !== S.drag.id) return;
+  const r = rect(); if (!r) return;
+  const [x, y] = pos(e), p = S.pts[S.drag.i], cl = v => Math.min(1, Math.max(0, v));
+  p[0] = cl(p[0] + (x - S.drag.x) * DRAG_GAIN / r.w);
+  p[1] = cl(p[1] + (y - S.drag.y) * DRAG_GAIN / r.h);
+  S.drag.x = x; S.drag.y = y;
+  draw();
+});
+for (const t of ['pointerup', 'pointercancel']) overlay.addEventListener(t, e => {
+  if (S.drag && e.pointerId === S.drag.id) { S.drag = null; render(); }
+});
+
+// Kontrolle: Feld antippen, die App sagt, was sie dort sieht
+let tapTimer;
+function tapField(x, y, n) {
+  const c = activeCalib(); if (!c) return;
+  let mm;
+  if (S.front) { const f = frontRect(); mm = [(x - f.cx) / f.s, (y - f.cy) / f.s]; }
+  else mm = Board.apply(imageToBoard(c.pts), ...n);
+  S.tap = mm;
+  $('field').textContent = Board.score(...mm).label;
+  $('field').hidden = false;
+  clearTimeout(tapTimer);
+  tapTimer = setTimeout(() => { S.tap = null; $('field').hidden = true; draw(); }, 2500);
+  draw();
+}
+
+/* ---------- Zeichnen ---------- */
+function fit(cv) {
+  const d = Math.min(3, window.devicePixelRatio || 1), w = Math.round(stage.clientWidth * d), h = Math.round(stage.clientHeight * d);
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+  const c = cv.getContext('2d'); c.setTransform(d, 0, 0, d, 0, 0); c.clearRect(0, 0, stage.clientWidth, stage.clientHeight);
+  return c;
+}
+function frontRect() {
+  const W = stage.clientWidth, H = stage.clientHeight;
+  return { cx: W / 2, cy: H / 2, s: Math.min(W, H) / (2 * VIEW_MM) };
+}
+
+function draw() {
+  fit(overlay);
+  const r = rect(); if (!r) return;
+  const toScreen = H => (x, y) => { const p = Board.apply(H, x, y); return [r.x + p[0] * r.w, r.y + p[1] * r.h]; };
+  const c = activeCalib();
+  let map = null;
+
+  if (S.editing) {
+    const H = boardToImage(S.pts);
+    if (H) Board.drawGrid(ctx, toScreen(H), { width: 1.2, font: 0 });
+    S.pts.forEach((p, i) => drawPoint(r.x + p[0] * r.w, r.y + p[1] * r.h, i + 1));
+    if (S.drag) drawLoupe(r, S.pts[S.drag.i], H && toScreen(H));
+    return;
+  }
+  if (c && S.front) { const f = frontRect(); map = (x, y) => [f.cx + x * f.s, f.cy + y * f.s]; }
+  else if (c) map = toScreen(boardToImage(c.pts));
+
+  if (map) {
+    if (S.grid) Board.drawGrid(ctx, map, { font: 0 }); // die Zahlen sind auf der echten Scheibe
+    if (S.tap) drawPoint(...map(...S.tap));
+  } else if (S.grid) { // noch nicht kalibriert: Umriss als Ausrichtungshilfe
+    const s = Math.min(r.w, r.h) * 0.43 / Board.R.doubleOut;
+    ctx.globalAlpha = 0.6;
+    Board.drawGrid(ctx, (x, y) => [r.x + r.w / 2 + x * s, r.y + r.h / 2 + y * s], { fill: 'rgba(255,210,63,0.12)', width: 1 });
+    ctx.globalAlpha = 1;
+  }
+}
+
+function drawPoint(x, y, label) {
+  ctx.lineWidth = 4; ctx.strokeStyle = '#0d1220';
+  ctx.beginPath(); ctx.arc(x, y, 9, 0, 7); ctx.stroke();
+  ctx.lineWidth = 2; ctx.strokeStyle = '#fff'; ctx.stroke();
+  ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(x, y, 1.8, 0, 7); ctx.fill();
+  if (label) {
+    ctx.font = '700 18px "Avenir Next Condensed", sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.lineWidth = 4; ctx.strokeStyle = '#0d1220'; ctx.strokeText(label, x + 19, y - 15); ctx.fillText(label, x + 19, y - 15);
+  }
+}
+
+function drawLoupe(r, p, map) {
+  const [w, h] = size(), rad = 68, zoom = 4;
+  const px = r.x + p[0] * r.w, py = r.y + p[1] * r.h;
+  // Lupe in die Ecke gegenüber, damit der Finger sie nie verdeckt
+  const cx = px < stage.clientWidth / 2 ? stage.clientWidth - rad - 12 : rad + 12;
+  const cy = py < stage.clientHeight / 2 ? stage.clientHeight - rad - 12 : rad + 12;
+  ctx.save();
+  ctx.beginPath(); ctx.arc(cx, cy, rad, 0, 7); ctx.fillStyle = '#070a12'; ctx.fill(); ctx.clip();
+  ctx.translate(cx, cy); ctx.scale(zoom, zoom); ctx.translate(-px, -py);
+  try { ctx.drawImage(media(), 0, 0, w, h, r.x, r.y, r.w, r.h); } catch { /* Bild noch nicht bereit */ }
+  if (map) Board.drawGrid(ctx, map, { width: 0.35, font: 0, fill: 'transparent' });
+  ctx.restore();
+  ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  for (const [a, b] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) { ctx.moveTo(cx + a * 5, cy + b * 5); ctx.lineTo(cx + a * 24, cy + b * 24); }
+  ctx.stroke();
+  ctx.strokeStyle = '#ffd23f'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(cx, cy, rad, 0, 7); ctx.stroke();
+}
+
+// Frontalansicht: Kamerabild auf eine gerade Scheibe umrechnen
+const grab = document.createElement('canvas'), grabCtx = grab.getContext('2d', { willReadFrequently: true });
+const flat = document.createElement('canvas'); flat.width = flat.height = 480;
+const flatCtx = flat.getContext('2d'), flatImg = flatCtx.createImageData(480, 480);
+function drawFrontal() {
+  const c = activeCalib(), [w, h] = size(); if (!c || !w) return;
+  const k = Math.min(1, 1280 / Math.max(w, h)), W = Math.round(w * k), Hh = Math.round(h * k);
+  if (grab.width !== W || grab.height !== Hh) { grab.width = W; grab.height = Hh; }
+  grabCtx.drawImage(media(), 0, 0, W, Hh);
+  const src = new Uint32Array(grabCtx.getImageData(0, 0, W, Hh).data.buffer), out = new Uint32Array(flatImg.data.buffer);
+  const H = boardToImage(c.pts), step = 2 * VIEW_MM / 480;
+  for (let j = 0, o = 0; j < 480; j++) {
+    const y = (j + 0.5) * step - VIEW_MM;
+    for (let i = 0; i < 480; i++, o++) {
+      const x = (i + 0.5) * step - VIEW_MM, q = H[6] * x + H[7] * y + 1;
+      const u = (H[0] * x + H[1] * y + H[2]) / q * W | 0, v = (H[3] * x + H[4] * y + H[5]) / q * Hh | 0;
+      out[o] = q > 0 && u >= 0 && v >= 0 && u < W && v < Hh ? src[v * W + u] : 0xff120a07;
+    }
+  }
+  flatCtx.putImageData(flatImg, 0, 0);
+  const f = frontRect(), d = VIEW_MM * f.s, fc = fit(frontal);
+  fc.fillStyle = '#070a12'; fc.fillRect(0, 0, stage.clientWidth, stage.clientHeight);
+  fc.drawImage(flat, f.cx - d, f.cy - d, 2 * d, 2 * d);
+}
+setInterval(() => { if (S.front && !document.hidden && activeCalib()) drawFrontal(); }, 150);
+
+function drawMini(active) {
+  const c = $('mini').getContext('2d'), s = 84 / 185;
+  c.setTransform(1, 0, 0, 1, 84, 84); c.clearRect(-84, -84, 168, 168);
+  Board.drawGrid(c, (x, y) => [x * s, y * s], { color: '#7d88a8', fill: 'rgba(125,136,168,.35)', width: 1, font: 0 });
+  Board.calPoints().forEach(([x, y], i) => {
+    if (i > active) return;
+    c.beginPath(); c.arc(x * s, y * s, i === active ? 11 : 6, 0, 7); c.fillStyle = i === active ? '#ffd23f' : '#f1f3f8'; c.fill();
+  });
+}
+
+/* ---------- Oberfläche ---------- */
+function render() {
+  const on = !!S.source, c = activeCalib(), n = S.pts.length;
+  if (S.front && !c) S.front = false;
+  video.hidden = S.source !== 'camera'; photo.hidden = S.source !== 'photo';
+  frontal.hidden = !S.front;
+  $('startBox').hidden = on;
+  $('top').hidden = $('foot').hidden = S.editing;
+  $('calibInfo').hidden = $('ctlCalib').hidden = !S.editing;
+  $('ctlLive').hidden = !on || S.editing;
+  stage.classList.toggle('touch', S.editing);
+  if (S.editing || !S.tap) $('field').hidden = true;
+
+  $('status').className = 'pill' + (c ? ' ok' : on ? ' on' : '');
+  $('statusText').textContent = c ? 'Kalibriert' : S.source === 'camera' ? 'Kamera läuft' : on ? 'Testfoto' : 'Kamera aus';
+  $('btnCalib').textContent = c ? 'Neu kalibrieren' : 'Kalibrieren';
+  $('btnGrid').setAttribute('aria-pressed', S.grid);
+  $('btnFront').setAttribute('aria-pressed', S.front);
+  $('btnFront').disabled = !c;
+  $('btnPhoto').textContent = S.source === 'photo' ? 'Testfoto schliessen' : 'Testfoto laden';
+
+  let note = '';
+  if (S.editing) {
+    const ok = !!boardToImage(S.pts), done = n === 4;
+    $('calibStep').textContent = done ? 'Alle 4 Punkte gesetzt' : `Punkt ${n + 1} von 4`;
+    $('calibWhat').textContent = done ? 'Passt das Raster?' : 'Grenze ' + Board.CAL[n].label;
+    $('calibHint').textContent = done ? 'Punkte lassen sich noch schieben. Dann speichern.'
+      : n ? 'Wieder am äusseren Rand des Doppelrings.' : 'Äusserer Rand des Doppelrings. Finger liegen lassen und schieben, die Lupe zeigt die Stelle.';
+    $('btnSave').disabled = !ok; $('btnUndo').disabled = !n;
+    if (done && !ok) note = 'Die Punkte liegen nicht in der richtigen Reihenfolge. Tippe «Zurück» und setze sie nochmals: 20|1, 6|10, 3|19, 11|14.';
+    drawMini(n);
+  } else if (S.source === 'camera' && S.calib && !c && size()[0]) {
+    note = `Kalibriert wurde im ${S.calib.portrait ? 'Hochformat' : 'Querformat'}. Dreh das Handy zurück oder kalibriere neu.`;
+  } else if (on && !c && size()[0]) {
+    note = 'Scheibe ungefähr in den Umriss bringen, dann «Kalibrieren».';
+  }
+  $('note').hidden = !note; $('note').textContent = note;
+  draw();
+  if (S.front) drawFrontal();
+}
+
+new ResizeObserver(() => { draw(); if (S.front) drawFrontal(); }).observe(stage);
+for (const t of ['loadedmetadata', 'resize']) video.addEventListener(t, render);
+$('version').textContent = 'Version ' + VERSION;
+render();
+if (localStorage.getItem(KEY_CAM)) startCamera(true);
+
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
