@@ -395,15 +395,15 @@ function renderScore(show) {
 
 const turnOpenFull = () => !!PL.turn && !PL.turn.closed && turnFull();
 // Ziel auf der Scheibe umranden
-function drawAim(label, f) {
+function drawAim(label, f, g = ctx) {
   const a = Modes.parse(label), R = Board.R, c = Math.PI / 180;
-  ctx.beginPath();
-  if (a.num === 25) ctx.arc(f.cx, f.cy, (label === 'Bull' ? R.bull : R.outerBull) * f.s + 2, 0, 7);
+  g.beginPath();
+  if (a.num === 25) g.arc(f.cx, f.cy, (label === 'Bull' ? R.bull : R.outerBull) * f.s + 2, 0, 7);
   else {
     const m = Board.ORDER.indexOf(a.num) * 18 - 90, [r1, r2] = a.mult === 2 ? [R.doubleIn, R.doubleOut] : a.mult === 3 ? [R.tripleIn, R.tripleOut] : [R.outerBull, R.doubleOut];
-    ctx.arc(f.cx, f.cy, r2 * f.s, (m - 9) * c, (m + 9) * c); ctx.arc(f.cx, f.cy, r1 * f.s, (m + 9) * c, (m - 9) * c, true); ctx.closePath();
+    g.arc(f.cx, f.cy, r2 * f.s, (m - 9) * c, (m + 9) * c); g.arc(f.cx, f.cy, r1 * f.s, (m + 9) * c, (m - 9) * c, true); g.closePath();
   }
-  ctx.lineWidth = 7; ctx.strokeStyle = '#0d1220'; ctx.stroke(); ctx.lineWidth = 4; ctx.strokeStyle = '#ffd23f'; ctx.stroke();
+  g.lineWidth = 7; g.strokeStyle = '#0d1220'; g.stroke(); g.lineWidth = 4; g.strokeStyle = '#ffd23f'; g.stroke();
 }
 
 // Platz aufteilen: Scheibe plus Feld fürs Signal, darunter (hoch) oder daneben (quer)
@@ -417,21 +417,27 @@ function playLayout() {
   return { size, cx: W / 2, cy: m + size / 2, dock: { left: '0', top: H - h + 'px', width: W + 'px', height: h + 'px' } };
 }
 
-// Farbige Scheibe mit den Darts der Aufnahme
-function drawPlay() {
-  const f = frontRect(), W = stage.clientWidth, H = stage.clientHeight, at = (x, y) => [f.cx + x * f.s, f.cy + y * f.s], R = Board.R;
-  ctx.fillStyle = '#070a12'; ctx.fillRect(0, 0, W, H);
-  const disc = (r, c) => { ctx.fillStyle = c; ctx.beginPath(); ctx.arc(f.cx, f.cy, r * f.s, 0, 7); ctx.fill(); };
+// Scheibe ohne Darts zeichnen, f = { cx, cy, s: Punkte pro mm }
+function drawFace(g, f) {
+  const R = Board.R, at = (x, y) => [f.cx + x * f.s, f.cy + y * f.s];
+  const disc = (r, c) => { g.fillStyle = c; g.beginPath(); g.arc(f.cx, f.cy, r * f.s, 0, 7); g.fill(); };
   disc(203, '#161d30');
   Board.ORDER.forEach((n, i) => {
     const a = (i * 18 - 99) * Math.PI / 180, b = a + Math.PI / 10;
     for (const [r, c] of [[R.doubleOut, i % 2 ? '#1d7a4c' : '#b02a33'], [R.doubleIn, i % 2 ? '#d9cfb4' : '#20242f'], [R.tripleOut, i % 2 ? '#1d7a4c' : '#b02a33'], [R.tripleIn, i % 2 ? '#d9cfb4' : '#20242f']]) {
-      ctx.fillStyle = c; ctx.beginPath(); ctx.moveTo(f.cx, f.cy); ctx.arc(f.cx, f.cy, r * f.s, a, b); ctx.fill();
+      g.fillStyle = c; g.beginPath(); g.moveTo(f.cx, f.cy); g.arc(f.cx, f.cy, r * f.s, a, b); g.fill();
     }
   });
   disc(R.outerBull, '#1d7a4c'); disc(R.bull, '#b02a33');
-  ctx.fillStyle = '#f1f3f8'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = `700 ${Math.max(13, 20 * f.s)}px "Avenir Next Condensed", "Arial Narrow", sans-serif`;
-  Board.ORDER.forEach((n, k) => ctx.fillText(n, ...at(...Board.polar(187, k * 18))));
+  g.fillStyle = '#f1f3f8'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = `700 ${Math.max(13, 20 * f.s)}px "Avenir Next Condensed", "Arial Narrow", sans-serif`;
+  Board.ORDER.forEach((n, k) => g.fillText(n, ...at(...Board.polar(187, k * 18))));
+}
+
+// Farbige Scheibe mit den Darts der Aufnahme
+function drawPlay() {
+  const f = frontRect(), W = stage.clientWidth, H = stage.clientHeight, at = (x, y) => [f.cx + x * f.s, f.cy + y * f.s];
+  ctx.fillStyle = '#070a12'; ctx.fillRect(0, 0, W, H);
+  drawFace(ctx, f);
   if (PL.view && PL.view.show.aim && !turnOpenFull()) drawAim(PL.view.show.aim, f);
   (PL.turn ? PL.turn.darts : []).forEach((d, i) => {
     if (d.bounce || d.x == null) return;

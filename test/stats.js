@@ -1,0 +1,21 @@
+// jsc js/board.js js/modes.js js/stats.js test/stats.js
+let bad = 0, n = 0; const ok = (c, t) => { n++; if (!c) { bad++; print('FALSCH', t); } };
+for (const l of ['T20', 'D5', '7', 'Bull', 'T3', 'D11']) ok(Board.score(...Stats.center(l)).label === l, 'Mitte ' + l);
+// 4000 Zufallsdarts mit bekannter Abweichung (-8/+5) und Streuung (12 quer, 24 hoch) auf T20
+const nd = () => Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(6.2832 * Math.random()), c = Stats.center('T20'), darts = [];
+for (let i = 0; i < 4000; i++) darts.push({ x: c[0] - 8 + 12 * nd(), y: c[1] + 5 + 24 * nd() });
+const S = (mode, ds, aims) => Stats.collect({ mode, turns: [{ darts: ds }] }, [{ p: 0, aims }], 0);
+const r = S('drill', darts, darts.map(() => 'T20')), m = Stats.measure(r.darts), e = m.ell;
+ok(Math.abs(m.mx + 8) < 1 && Math.abs(m.my - 5) < 1.5, 'Abweichung ' + m.mx + ' ' + m.my);
+ok(Math.abs(e.a - 1.48 * 24) < 2 && Math.abs(e.b - 1.48 * 12) < 1.2 && Math.abs(Math.abs(e.rot) - Math.PI / 2) < 0.1, 'Ellipse ' + JSON.stringify(e));
+const inside = r.darts.filter(d => { const x = d.dx - m.mx, y = d.dy - m.my, u = x * Math.cos(e.rot) + y * Math.sin(e.rot), v = -x * Math.sin(e.rot) + y * Math.cos(e.rot); return (u / e.a) ** 2 + (v / e.b) ** 2 < 1; }).length / 4000;
+ok(Math.abs(inside - 0.667) < 0.03, 'zwei Drittel: ' + inside);
+ok(Stats.drift({ mx: -8.2, my: 5.1 }) === '8 mm links, 5 mm tief' && Stats.drift({ mx: 3, my: -4 }) === '3 mm rechts, 4 mm hoch', 'Richtung');
+const at = l => { const [x, y] = Stats.center(l); return { x, y }; };
+let q = S('x01', [at('T19'), at('3'), { f: {}, x: null }, { bounce: true }], ['T20', 'D16', 'T20', 'T20']);
+ok(q.darts[0].aim === 'T19' && q.darts[0].hit && q.darts.length === 2 && q.blind === 2, 'Ziel geschätzt');
+q = S('x01', [at('D6')], ['D16']); ok(q.darts[0].aim === null, 'klar woanders hin');
+q = S('drill', [at('T19')], ['T20']); ok(q.darts[0].aim === 'T20' && !q.darts[0].hit, 'Drill: Ziel fest');
+q = S('clock', [at('T7'), at('D7')], ['7', '7']); ok(q.darts.every(d => d.hit), 'Clock: jedes 7er-Feld zählt');
+ok(Stats.measure(q.darts) === null, 'zu wenige Darts');
+print(bad ? bad + ' falsch' : `Alle ${n} Prüfungen ok`);

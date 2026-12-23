@@ -83,12 +83,43 @@ const Home = (() => {
     return box('prow', i, p && p.id !== 'me' ? el('button', 'btn', 'Entfernen', () => { players = players.filter(x => x !== p); sel = sel.filter(x => x !== p.id); if (!sel.length) sel = ['me']; edit = null; store(); show(); }) : null, el('button', 'btn primary', 'OK', ok));
   }
 
+  // Trefferkarte mit Streuung, pro Person und Ziel
+  function hitMap() {
+    const g = PL.game, info = PL.view.info, all = g.players.map((_, p) => Stats.collect(g, info, p));
+    if (!all.some(a => a.darts.length)) return null;
+    let who = Math.max(0, g.players.findIndex((p, i) => p.id === 'me' && all[i].darts.length)), aim = '', around = false;
+    if (!all[who].darts.length) who = all.findIndex(a => a.darts.length);
+    const root = el('div', 'hitmap'), cv = el('canvas'); cv.width = cv.height = 760;
+    const fill = () => {
+      const { darts, blind } = all[who], count = {}, few = el('div', 'seg wrap');
+      darts.forEach(d => { if (d.aim) count[d.aim] = (count[d.aim] || 0) + 1; });
+      const aims = Object.keys(count).filter(a => count[a] >= 3).sort((a, b) => count[b] - count[a]).slice(0, 7);
+      if (aim && !aims.includes(aim)) aim = '';
+      const list = aim ? darts.filter(d => d.aim === aim) : darts, m = Stats.measure(list);
+      if (around && !m) around = false;
+      if (aims.length > 1) for (const a of ['', ...aims]) { const b = el('button', 'btn', a || 'Alle', () => { aim = a; fill(); }); b.setAttribute('aria-pressed', a === aim); few.append(b); }
+      if (around) Stats.drawAround(cv, list); else Stats.drawMap(cv, list, aim || (aims.length === 1 && Object.keys(count).length === 1 ? aims[0] : ''));
+      cv.setAttribute('role', 'img'); cv.setAttribute('aria-label', `Trefferkarte mit ${list.length} Darts`);
+      const row = (a, b) => box('rrow', el('span', '', a), el('b', '', b));
+      root.replaceChildren(...[el('h3', '', 'Trefferkarte'),
+        g.players.length > 1 ? segment(g.players.map((p, i) => [i, p.name]), who, i => { who = i; aim = ''; fill(); }) : null,
+        few.childNodes.length ? few : null,
+        m ? segment([[false, 'Auf der Scheibe'], [true, 'Rund ums Ziel']], around, v => { around = v; fill(); }) : null, cv,
+        m ? box('rows', row('Ziel getroffen', `${m.hits} von ${m.n}`), row('Im Schnitt neben dem Ziel', `${Math.round(m.off)} mm`), row('Deine Mitte liegt', Stats.drift(m)), row('Streuung um deine Mitte', `${Math.round(m.spread)} mm`)) : null,
+        el('p', 'about small', [around ? 'Alle Ziele übereinandergelegt, das Ziel ist in der Mitte.' : '', 'Grün = Ziel getroffen.', m ? 'Weisses Kreuz = deine Mitte' + (m.n >= 5 ? ', in der Ellipse liegen rund zwei Drittel der Darts.' : '.') : 'Für die Streuung braucht es mindestens 3 Darts auf ein Ziel.',
+          Stats.GUESS.includes(g.mode) ? 'Dein Ziel ist hier geschätzt: das nächste von T20, T19, T18 oder der Checkout-Weg.' : '', blind ? `${blind} ${blind === 1 ? 'Dart' : 'Darts'} ohne Position (Abpraller oder eingetippt).` : ''].filter(Boolean).join(' '))].filter(Boolean));
+    };
+    fill();
+    return root;
+  }
+
   function result() {
     const r = PL.view.result, done = PL.view.done;
     return [el('h2', '', done ? r.title : 'Zwischenstand'), el('div', 'rbig', r.big),
+      hitMap(),
       box('rows', ...r.rows.map(([a, b, head]) => box(head ? 'rrow head' : 'rrow', el('span', '', a), el('b', '', b)))),
-      ...(done ? [box('row2', el('button', 'btn', 'Fertig', stopPlay), el('button', 'btn primary', 'Nochmal', again)), el('button', 'link', 'Letzten Dart korrigieren', () => { PL.fix = true; shown = null; renderPlay(); })]
-        : [box('row2', el('button', 'btn', 'Beenden', stopPlay), el('button', 'btn primary', 'Weiterspielen', () => { PL.paused = false; shown = null; renderPlay(); }))])];
+      ...(done ? [box('row2 stick', el('button', 'btn', 'Fertig', stopPlay), el('button', 'btn primary', 'Nochmal', again)), el('button', 'link', 'Letzten Dart korrigieren', () => { PL.fix = true; shown = null; renderPlay(); })]
+        : [box('row2 stick', el('button', 'btn', 'Beenden', stopPlay), el('button', 'btn primary', 'Weiterspielen', () => { PL.paused = false; shown = null; renderPlay(); }))])];
   }
 
   // Welche Seite gehört gerade über das Bild? Nur neu aufbauen, wenn sich etwas geändert hat (sonst verliert die Namenseingabe den Fokus).
@@ -98,7 +129,7 @@ const Home = (() => {
     if (key !== shown) {
       shown = key; p.hidden = !want;
       const top = p.scrollTop;
-      p.replaceChildren(...(want ? { home, setup, result }[want]() : []));
+      p.replaceChildren(...(want ? { home, setup, result }[want]().filter(Boolean) : []));
       p.scrollTop = p.dataset.page === want ? top : 0; p.dataset.page = want;
     }
     if (want === 'setup') $('setupCam').textContent = S.source === 'camera' ? (activeCalib() ? '' : 'Die Kamera sucht die Scheibe noch. Stell das Handy so auf, dass sie ganz im Bild ist.') : 'Mit «Los» startet die Kamera.';

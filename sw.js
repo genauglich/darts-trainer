@@ -1,6 +1,6 @@
 // Offline-Betrieb: immer zuerst die neueste Version aus dem Netz, sonst aus dem Zwischenspeicher.
-const CACHE = 'darts-v5';
-const FILES = ['./', 'index.html', 'css/app.css', 'js/board.js', 'js/align.js', 'js/detect.js', 'js/store.js', 'js/modes.js', 'js/play.js', 'js/app.js', 'js/home.js', 'manifest.webmanifest',
+const CACHE = 'darts-v6';
+const FILES = ['./', 'index.html', 'css/app.css', 'js/board.js', 'js/align.js', 'js/detect.js', 'js/store.js', 'js/modes.js', 'js/stats.js', 'js/play.js', 'js/app.js', 'js/home.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 
 self.addEventListener('install', e => {

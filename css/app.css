@@ -80,6 +80,10 @@ body { display: flex; flex-direction: column; height: 100dvh; overflow: hidden;
 .seg .btn { min-height: 54px; }
 .prow { display: flex; gap: 8px; } .prow .btn { min-height: 54px; padding: 0 12px; } .prow .who { flex: 1; text-align: left; overflow: hidden; text-overflow: ellipsis; } .prow .seg .btn { min-width: 58px; } .prow .pen { flex: none; width: 48px; padding: 0; }
 .name { flex: 1; min-width: 0; border-radius: 16px; border: 2px solid var(--accent); background: var(--panel); color: var(--text); font-size: 20px; padding: 0 14px; user-select: text; -webkit-user-select: text; }
+.hitmap { display: flex; flex-direction: column; gap: 10px; } .hitmap canvas { border-radius: 18px; width: 100%; max-width: 520px; align-self: center; }
+.seg.wrap { grid-auto-flow: row; grid-template-columns: repeat(auto-fit, minmax(66px, 1fr)); } .seg.wrap .btn { min-height: 46px; }
+.about.small { font-size: 15px; }
+.stick { position: sticky; bottom: -20px; background: var(--bg); padding: 8px 0 20px; }
 .rbig { font-family: var(--head); font-weight: 700; font-size: 64px; line-height: 1; color: var(--accent); }
 .rrow { display: flex; justify-content: space-between; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--line); font-size: 18px; } .rrow.head { font-size: 22px; color: var(--accent); margin-top: 8px; }
 
@@ -125,6 +129,7 @@ body { display: flex; flex-direction: column; height: 100dvh; overflow: hidden;
   .controls, #ctlLive { grid-column: 2; grid-row: 2; grid-template-columns: 1fr; align-content: start; gap: 8px; padding: 4px 12px; }
   #ctlPlay { grid-template-columns: 1fr 1fr; padding: 4px 12px; }
   .play.game .sum { font-size: 58px; } .score { flex: none; font-size: 14px; } .score.tiles { grid-auto-flow: row; grid-template-columns: 1fr 1fr; gap: 4px; } .tile { flex-direction: row; justify-content: space-between; align-items: center; } .tile span { font-size: 12px; } .tile b { font-size: 22px; }
+  .stick { position: static; } .hitmap canvas { max-width: 330px; }
   .go-who { font-size: 24px; } .go.xlong .go-main { font-size: 24px; }
   .foot { grid-column: 2; grid-row: 3; padding: 0 12px; }
   .btn { min-height: 44px; }
