@@ -207,13 +207,21 @@ const Detect = (() => {
     return { area, darts: darts.filter(b => !rest.includes(b)) };
   }
 
-  // Welche Felder kommen in Frage, wenn die Spitze um tol mm danebenliegt?
-  function options(x, y, tol) {
-    const seen = new Map(), add = (a, b) => { const s = Board.score(a, b); if (!seen.has(s.label)) seen.set(s.label, { ...s, x: a, y: b }); };
-    add(x, y);
-    for (const r of [tol / 3, tol * 2 / 3, tol]) for (let k = 0; k < 16; k++) add(x + r * Math.cos(k * Math.PI / 8), y + r * Math.sin(k * Math.PI / 8));
-    return [...seen.values()].slice(0, 3);
+  // Welche Felder kommen in Frage? Quer zum Dart ist die Spitze auf side mm genau, längs nur auf along mm.
+  function options(b, side, along) {
+    const seen = new Map(), ux = b.ux || 0, uy = b.uy || 1;
+    for (const r of [0, 0.25, 0.5, 0.75, 1]) for (let k = 0; k < 16; k++) {
+      const s = r * side * Math.sin(k * Math.PI / 8), t = r * along * Math.cos(k * Math.PI / 8), x = b.x + ux * t - uy * s, y = b.y + uy * t + ux * s, f = Board.score(x, y);
+      if (!seen.has(f.label)) seen.set(f.label, { ...f, x, y });
+    }
+    return [...seen.values()];
   }
 
-  return { N, MM, HALF, flatten, cameraFoot, difference, changed, find, options };
+  // Muss die App nachfragen? Liefert die Auswahl oder null
+  function doubt(b, several) {
+    if (b.sure < 0.65 || several) return options(b, 5, 9).slice(0, 4);
+    return options(b, 1.5, 2.5).length > 1 ? options(b, 2.5, 7).slice(0, 4) : null;
+  }
+
+  return { N, MM, HALF, flatten, cameraFoot, difference, changed, find, options, doubt };
 })();

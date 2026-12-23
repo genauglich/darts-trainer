@@ -101,8 +101,7 @@ function analyse() {
   }
   if (!open) newTurn();
   news.sort((a, b) => b.sure - a.sure).slice(0, 3 - PL.turn.darts.length).forEach(b => {
-    const near = Detect.options(b.x, b.y, 1.5), low = b.sure < 0.65 || news.length > 1;
-    const ask = low ? Detect.options(b.x, b.y, 7) : near.length > 1 ? near : null;
+    const low = b.sure < 0.65 || news.length > 1, ask = Detect.doubt(b, news.length > 1);
     PL.turn.darts.push({ x: b.x, y: b.y, auto: { x: b.x, y: b.y, sure: b.sure }, ask, low });
     PL.visible++;
   });
@@ -229,7 +228,7 @@ function renderPlay() {
   box.hidden = ask < 0 || !!PL.drag;
   if (ask >= 0) {
     const d = darts[ask];
-    $('askText').textContent = d.low ? `Dart ${ask + 1} sehe ich nicht gut. Was stimmt? Oder auf der Scheibe verschieben.` : `Dart ${ask + 1} ist knapp. Was stimmt?`;
+    $('askText').textContent = d.low ? `Dart ${ask + 1} sehe ich nicht gut. Was stimmt? Oder auf der Scheibe verschieben.` : `Dart ${ask + 1} ist knapp. Was stimmt? Sonst auf der Scheibe verschieben.`;
     $('askOpts').replaceChildren(...d.ask.map((o, k) => {
       const b = document.createElement('button'); b.className = 'btn' + (k ? '' : ' primary'); b.textContent = o.label === '0' ? 'Daneben' : o.label;
       b.onclick = () => { if (k) { d.x = o.x; d.y = o.y; d.edited = true; } d.ask = null; changedByHand(); };
