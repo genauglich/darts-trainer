@@ -25,6 +25,23 @@ body { display: flex; flex-direction: column; height: 100dvh; overflow: hidden;
 .what { font-family: var(--head); font-weight: 700; font-size: 34px; color: var(--accent); line-height: 1.1; }
 .hint { font-size: 15px; color: var(--muted); line-height: 1.3; }
 
+/* Werfen: grosse Zahlen, aus 2,37 m lesbar */
+.play { display: flex; align-items: center; gap: 14px; padding: 4px 16px 8px; }
+.sum { font-family: var(--head); font-weight: 700; font-size: 112px; line-height: 1; color: var(--accent); min-width: 146px; text-align: center; font-variant-numeric: tabular-nums; }
+.play.old .sum { color: var(--muted); }
+.side { flex: 1; min-width: 0; }
+.chips { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.chip { min-height: 60px; padding: 0; border-radius: 12px; border: 2px dashed var(--line); background: none; color: var(--muted); font-family: var(--head); font-weight: 700; font-size: 24px; white-space: nowrap; cursor: pointer; }
+.chip.set { border-style: solid; background: var(--panel); color: var(--text); }
+.chip.ask { border-color: var(--accent); color: var(--accent); }
+.chip.sel { border-color: #fff; }
+.pstat { margin-top: 8px; font-size: 17px; font-weight: 600; line-height: 1.2; min-height: 2.4em; color: var(--muted); }
+.pstat.ready { color: var(--ok); } .pstat.pull { color: var(--accent); } .pstat.blocked { color: var(--bad); }
+.askbox { position: absolute; left: 10px; right: 10px; bottom: 10px; background: rgba(13,18,32,.95); border: 2px solid var(--accent); border-radius: 16px; padding: 12px; font-size: 17px; line-height: 1.3; }
+.opts { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; margin-top: 10px; }
+.opts .btn { font-size: 30px; }
+.act { position: absolute; left: 16px; right: 16px; bottom: 16px; }
+
 .stage { position: relative; flex: 1 1 0; min-height: 0; min-width: 0; overflow: hidden; background: #070a12; }
 .stage.touch { touch-action: none; }
 .media, .layer { position: absolute; inset: 0; width: 100%; height: 100%; }
@@ -52,15 +69,18 @@ body { display: flex; flex-direction: column; height: 100dvh; overflow: hidden;
 .link { background: none; border: 0; padding: 10px 0; min-height: 40px; font: inherit; color: inherit; text-decoration: underline; cursor: pointer; }
 
 #ctlLive { grid-template-columns: 1.7fr 1fr 1fr; }
+#btnPlay { grid-column: 1 / -1; }
 
 /* Handy quer: Bild links über die ganze Höhe, Bedienung rechts */
 @media (orientation: landscape) and (max-height: 560px) {
   body { display: grid; grid-template-columns: minmax(0, 1fr) 220px; grid-template-rows: auto minmax(0, 1fr) auto; }
   .stage { grid-column: 1; grid-row: 1 / 4; }
+  .play { grid-column: 2; grid-row: 1; flex-direction: column; align-items: stretch; gap: 4px; padding: 6px 12px; }
+  .sum { font-size: 84px; } .chip { min-height: 48px; font-size: 22px; } .pstat { font-size: 15px; margin-top: 4px; }
   .top, .calib-info { grid-column: 2; grid-row: 1; flex-direction: column; align-items: flex-start; gap: 6px; padding: 8px 12px; }
   .controls, #ctlLive { grid-column: 2; grid-row: 2; grid-template-columns: 1fr; align-content: start; gap: 8px; padding: 4px 12px; }
   .foot { grid-column: 2; grid-row: 3; padding: 0 12px; }
-  .btn { min-height: 48px; }
+  .btn { min-height: 44px; }
   .calib-info canvas { display: none; }
   .what { font-size: 28px; } .hint { font-size: 13px; }
 }

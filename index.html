@@ -30,6 +30,14 @@
   </div>
 </header>
 
+<header class="play" id="playInfo" hidden>
+  <div class="sum" id="sum" role="status">0</div>
+  <div class="side">
+    <div class="chips"><button class="chip"></button><button class="chip"></button><button class="chip"></button></div>
+    <div class="pstat" id="playStat" role="status"></div>
+  </div>
+</header>
+
 <main class="stage" id="stage">
   <video id="video" class="media" playsinline muted autoplay hidden></video>
   <img id="photo" class="media" alt="" hidden>
@@ -43,11 +51,14 @@
     <p class="err" id="camError" role="alert" hidden></p>
   </div>
   <div class="field" id="field" role="status" hidden></div>
+  <div class="askbox" id="ask" hidden><div id="askText"></div><div class="opts" id="askOpts"></div></div>
+  <button class="btn primary act" id="btnEmpty" hidden>Scheibe ist leer, neu merken</button>
   <div class="note" id="note" role="status" hidden></div>
 </main>
 
 <nav class="controls" id="ctlLive" hidden>
-  <button class="btn primary" id="btnCalib">Kalibrieren</button>
+  <button class="btn primary" id="btnPlay" hidden>Werfen</button>
+  <button class="btn" id="btnCalib">Kalibrieren</button>
   <button class="btn" id="btnGrid" aria-pressed="true">Raster</button>
   <button class="btn" id="btnFront" aria-pressed="false">Frontal</button>
 </nav>
@@ -57,6 +68,12 @@
   <button class="btn primary" id="btnSave" disabled>Speichern</button>
 </nav>
 
+<nav class="controls" id="ctlPlay" hidden>
+  <button class="btn" id="btnEnd">Beenden</button>
+  <button class="btn" id="btnBounce">Abpraller</button>
+  <button class="btn primary" id="btnNext">Weiter</button>
+</nav>
+
 <footer class="foot" id="foot">
   <button class="link" id="btnPhoto">Testfoto laden</button>
   <input type="file" id="filePhoto" accept="image/*" hidden>
@@ -64,6 +81,10 @@
 </footer>
 
 <script src="js/board.js"></script>
+<script src="js/align.js"></script>
+<script src="js/detect.js"></script>
+<script src="js/store.js"></script>
+<script src="js/play.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

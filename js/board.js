@@ -68,6 +68,12 @@ const Board = (() => {
     return [(H[0] * x + H[1] * y + H[2]) / w, (H[3] * x + H[4] * y + H[5]) / w];
   }
 
+  // Verkettung: erst B, dann A
+  function mul(A, B) {
+    const m = [0, 1, 2, 3, 4, 5, 6, 7, 8].map(i => { const r = i - i % 3, c = i % 3; return A[r] * B[c] + A[r + 1] * B[c + 3] + A[r + 2] * B[c + 6]; });
+    return m.map(v => v / m[8]);
+  }
+
   // Liegen die 4 Punkte im Uhrzeigersinn und bilden ein sauberes Viereck?
   function validQuad(p) {
     return p.length === 4 && p.every((a, i) => {
@@ -112,5 +118,5 @@ const Board = (() => {
     ORDER.forEach((n, k) => ctx.fillText(n, ...map(...polar(190, k * 18))));
   }
 
-  return { R, ORDER, CAL, EXTRA, polar, calPoints, homography, invert, apply, validQuad, score, drawGrid };
+  return { R, ORDER, CAL, EXTRA, polar, calPoints, homography, invert, mul, solve, apply, validQuad, score, drawGrid };
 })();
