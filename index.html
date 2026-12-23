@@ -36,6 +36,7 @@
     <div class="chips"><button class="chip"></button><button class="chip"></button><button class="chip"></button></div>
     <div class="pstat" id="playStat"></div>
   </div>
+  <div class="score" id="score" hidden></div>
 </header>
 
 <main class="stage" id="stage">
@@ -50,17 +51,19 @@
     <button class="btn primary big" id="btnCamera">Kamera starten</button>
     <p class="err" id="camError" role="alert" hidden></p>
   </div>
+  <div class="pad" id="pad" hidden></div>
   <div class="field" id="field" role="status" hidden></div>
   <div class="dock" id="dock" hidden>
-    <div class="go" id="go" role="status"><div class="go-main" id="goMain"></div><div class="go-sub" id="goSub"></div></div>
+    <div class="go" id="go" role="status"><div class="go-who" id="goWho"></div><div class="go-main" id="goMain"></div><div class="go-sub" id="goSub"></div></div>
     <div class="askbox" id="ask" hidden><div id="askText"></div><div class="opts" id="askOpts"></div></div>
     <button class="btn primary" id="btnEmpty" hidden>Scheibe ist leer</button>
   </div>
   <div class="note" id="note" role="status" hidden></div>
+  <div class="panel" id="panel" hidden></div>
 </main>
 
 <nav class="controls" id="ctlLive" hidden>
-  <button class="btn primary" id="btnPlay" hidden>Werfen</button>
+  <button class="btn primary" id="btnPlay">Training wählen</button>
   <button class="btn" id="btnCalib">Kalibrieren</button>
   <button class="btn" id="btnGrid" aria-pressed="true">Raster</button>
   <button class="btn" id="btnFront" aria-pressed="false">Frontal</button>
@@ -73,6 +76,7 @@
 
 <nav class="controls" id="ctlPlay" hidden>
   <button class="btn" id="btnEnd">Beenden</button>
+  <button class="btn" id="btnPad">Eintippen</button>
   <button class="btn" id="btnBounce">Abpraller</button>
   <button class="btn primary" id="btnNext">Weiter</button>
 </nav>
@@ -89,7 +93,9 @@
 <script src="js/align.js"></script>
 <script src="js/detect.js"></script>
 <script src="js/store.js"></script>
+<script src="js/modes.js"></script>
 <script src="js/play.js"></script>
 <script src="js/app.js"></script>
+<script src="js/home.js"></script>
 </body>
 </html>

@@ -1,5 +1,5 @@
 'use strict';
-const VERSION = '0.4.0';
+const VERSION = '0.5.0';
 const KEY = 'darts.calib';          // gespeicherte Kalibrierung
 const KEY_CAM = 'darts.camera';     // Kamera wurde schon einmal erlaubt
 const VIEW_MM = 205;                // Frontalansicht zeigt ±205 mm
@@ -20,6 +20,7 @@ const S = {
   auto: null,         // Ergebnis von «Automatisch ausrichten»: { ok, err }
   grid: true,
   front: false,
+  view: 'home',       // home | setup | live
   tap: null,          // angetippte Stelle (mm) zur Kontrolle
 };
 
@@ -76,7 +77,7 @@ function stopCamera() {
 
 // Bildschirm bleibt an, solange die Kamera läuft
 async function keepAwake() {
-  try { if (navigator.wakeLock && S.source === 'camera') await navigator.wakeLock.request('screen'); } catch { /* nicht schlimm */ }
+  try { if (navigator.wakeLock && (S.source === 'camera' || PL.on)) await navigator.wakeLock.request('screen'); } catch { /* nicht schlimm */ }
 }
 
 document.addEventListener('visibilitychange', () => {
@@ -157,7 +158,7 @@ function adopt(H, img) {
 // Laufend: Scheibe im Live-Bild suchen und das Raster nachziehen, ohne dass man etwas tippt
 const live = { next: 0, miss: 0 };
 setInterval(() => {
-  if (S.source !== 'camera' || S.editing || PL.on || document.hidden || video.readyState < 2 || !size()[0] || Date.now() < live.next) return;
+  if (S.source !== 'camera' || S.editing || (PL.on && !PL.manual) || document.hidden || video.readyState < 2 || !size()[0] || Date.now() < live.next) return;
   const img = grabFrame(1280), c = activeCalib();
   let r = c ? Align.refine(img, pixelH(c, img.w, img.h)) : { ok: false };
   if (!r.ok) r = Align.find(img);
@@ -379,16 +380,23 @@ function drawMini(active) {
 function render() {
   const on = !!S.source, c = activeCalib(), n = S.pts.length;
   if (S.front && !c) S.front = false;
-  if (PL.on && !c && (!on || size()[0])) return stopPlay();
+  if (PL.on) { // Kamera weg oder wieder da: im Spiel auf Eintippen wechseln und zurück
+    const cam = S.source === 'camera' && !!c;
+    if (!PL.game && !cam && (!on || size()[0])) return stopPlay();
+    if (PL.game && cam === PL.manual && (cam || !on || size()[0])) switchCam(cam);
+  }
   video.hidden = S.source !== 'camera'; photo.hidden = S.source !== 'photo';
   frontal.hidden = !S.front;
-  $('startBox').hidden = on;
-  $('top').hidden = S.editing || PL.on; $('foot').hidden = S.editing;
+  $('startBox').hidden = on || PL.on;
+  $('top').hidden = S.editing || PL.on; $('foot').hidden = S.editing || (PL.on && PL.manual);
   $('playInfo').hidden = $('ctlPlay').hidden = !PL.on;
   $('dock').hidden = $('frame').hidden = !PL.on;
   $('calibInfo').hidden = $('ctlCalib').hidden = !S.editing;
-  $('ctlLive').hidden = !on || S.editing || PL.on;
-  $('btnPlay').hidden = !c || S.source !== 'camera'; $('btnCalib').classList.toggle('primary', $('btnPlay').hidden);
+  const page = Home.update();
+  $('ctlLive').hidden = !!page || S.editing || PL.on;
+  $('btnCalib').hidden = $('btnGrid').hidden = $('btnFront').hidden = !on;
+  $('btnPlay').classList.toggle('primary', !on || !!c); $('btnCalib').classList.toggle('primary', !c);
+  $('btnPhoto').hidden = !!page || (PL.on && PL.manual);
   stage.classList.toggle('touch', S.editing || PL.on);
   if (S.editing || !S.tap) $('field').hidden = true;
 
@@ -428,10 +436,7 @@ function render() {
 }
 
 new ResizeObserver(() => { if (PL.on) return renderPlay(); draw(); if (S.front) drawFrontal(); }).observe(stage);
-for (const t of ['loadedmetadata', 'resize']) video.addEventListener(t, render);
-initPlay();
-$('version').textContent = 'Version ' + VERSION;
-render();
-if (localStorage.getItem(KEY_CAM)) startCamera(true);
+for (const t of ['loadedmetadata', 'resize']) video.addEventListener(t, render);$('version').textContent = 'Version ' + VERSION;
+window.addEventListener('load', () => { initPlay(); render(); if (localStorage.getItem(KEY_CAM)) startCamera(true); });
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');

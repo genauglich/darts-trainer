@@ -2,9 +2,9 @@
 const Store = (() => {
   let db;
   const open = () => db || (db = new Promise((ok, no) => {
-    const r = indexedDB.open('darts-trainer', 1);
-    r.onupgradeneeded = () => { r.result.createObjectStore('turns', { keyPath: 'id' }); r.result.createObjectStore('images', { keyPath: 'id' }); };
-    r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error);
+    const r = indexedDB.open('darts-trainer', 2);
+    r.onupgradeneeded = () => { for (const n of ['turns', 'images', 'games']) if (!r.result.objectStoreNames.contains(n)) r.result.createObjectStore(n, { keyPath: 'id' }); };
+    r.onsuccess = () => { r.result.onversionchange = () => { r.result.close(); db = null; }; ok(r.result); }; r.onerror = () => no(r.error);
   }));
   async function run(store, mode, fn) {
     const d = await open();
