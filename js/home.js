@@ -39,8 +39,9 @@ const Home = (() => {
       el('button', 'link', 'Verwerfen', () => { localStorage.removeItem('darts.game'); show(); })));
     const card = (name, sub, go) => { const b = el('button', 'card', null, go); b.append(el('span', 'card-name', name), el('span', 'card-sub', sub)); return b; };
     const subs = { x01: 'Allein oder bis 4 Spieler', drill: 'T20 trainieren', bob: 'Alle Doppel', clock: '1 bis 20 und Bull', c121: 'Checkouts, immer höher', co: 'Zufälliger Rest' };
+    if (S.source !== 'camera') kids.push(el('button', 'btn primary', 'Kamera starten', () => startCamera(false)));
     kids.push(box('cards', ...Object.keys(subs).map(m => card(Modes.LIST[m].name, last[m] ? 'Zuletzt: ' + last[m] : subs[m], () => open(m))),
-      card('Frei werfen', 'Nur zählen', () => { if (S.source === 'camera' && activeCalib()) startPlay(null); else { S.view = 'live'; render(); } }),
+      card('Frei werfen', 'Nur zählen', () => startPlay(null)),
       card('Kamera', 'Bild und Raster ansehen', () => { S.view = 'live'; render(); })));
     return kids;
   }
@@ -93,14 +94,14 @@ const Home = (() => {
   // Welche Seite gehört gerade über das Bild? Nur neu aufbauen, wenn sich etwas geändert hat (sonst verliert die Namenseingabe den Fokus).
   function update() {
     const want = PL.on ? (PL.game && (PL.paused || resultDue()) ? 'result' : '') : S.editing || S.view === 'live' ? '' : S.view;
-    const key = want === 'result' ? want + JSON.stringify(PL.view.result) + PL.view.done : want, p = $('panel');
+    const key = want === 'result' ? want + JSON.stringify(PL.view.result) + PL.view.done : want === 'home' ? want + S.source : want, p = $('panel');
     if (key !== shown) {
       shown = key; p.hidden = !want;
       const top = p.scrollTop;
       p.replaceChildren(...(want ? { home, setup, result }[want]() : []));
       p.scrollTop = p.dataset.page === want ? top : 0; p.dataset.page = want;
     }
-    if (want === 'setup') $('setupCam').textContent = S.source === 'camera' && activeCalib() ? '' : 'Die Kamera sieht die Scheibe noch nicht. Du kannst trotzdem starten und die Würfe eintippen, bis sie so weit ist.';
+    if (want === 'setup') $('setupCam').textContent = S.source === 'camera' ? (activeCalib() ? '' : 'Die Kamera sucht die Scheibe noch. Stell das Handy so auf, dass sie ganz im Bild ist.') : 'Mit «Los» startet die Kamera.';
     return want;
   }
 

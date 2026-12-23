@@ -1,5 +1,5 @@
 'use strict';
-const VERSION = '0.5.0';
+const VERSION = '0.5.1';
 const KEY = 'darts.calib';          // gespeicherte Kalibrierung
 const KEY_CAM = 'darts.camera';     // Kamera wurde schon einmal erlaubt
 const VIEW_MM = 205;                // Frontalansicht zeigt ±205 mm
@@ -41,6 +41,8 @@ function rect() {
 }
 
 async function startCamera(auto) {
+  if (S.starting) return;                              // sonst beendet die zweite Anfrage auf dem iPhone die erste
+  S.starting = true;
   $('camError').hidden = true;
   $('btnCamera').disabled = true;
   try {
@@ -50,7 +52,12 @@ async function startCamera(auto) {
       audio: false,
       video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
     });
-    S.stream.getVideoTracks()[0].addEventListener('ended', () => { if (S.source === 'camera') { S.source = null; endEdit(); render(); } });
+    const mine = S.stream;
+    mine.getVideoTracks()[0].addEventListener('ended', () => { // iPhone hat die Kamera beendet: gleich wieder starten
+      if (S.source !== 'camera' || S.stream !== mine) return;
+      S.source = null; endEdit(); render();
+      setTimeout(() => { if (!document.hidden && !S.source) startCamera(true); }, 1000);
+    });
     video.srcObject = S.stream;
     S.source = 'camera';
     localStorage.setItem(KEY_CAM, '1');
@@ -66,7 +73,7 @@ async function startCamera(auto) {
         : 'Keine Kamera gefunden.';
     }
   }
-  $('btnCamera').disabled = false;
+  $('btnCamera').disabled = false; S.starting = false;
   render();
 }
 
@@ -81,7 +88,7 @@ async function keepAwake() {
 }
 
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden || S.source !== 'camera') return;
+  if (document.hidden || S.source === 'photo' || !localStorage.getItem(KEY_CAM)) return;
   const t = S.stream && S.stream.getVideoTracks()[0];
   if (!t || t.readyState === 'ended') startCamera(true);
   else { video.play().catch(() => {}); keepAwake(); }
@@ -271,7 +278,7 @@ function frontRect() {
 
 function draw() {
   fit(overlay);
-  if (PL.on) return drawPlay();
+  if (PL.on && !searching()) return drawPlay();
   const r = rect(); if (!r) return;
   const toScreen = H => (x, y) => { const p = Board.apply(H, x, y); return [r.x + p[0] * r.w, r.y + p[1] * r.h]; };
   const c = activeCalib();
@@ -382,8 +389,7 @@ function render() {
   if (S.front && !c) S.front = false;
   if (PL.on) { // Kamera weg oder wieder da: im Spiel auf Eintippen wechseln und zurück
     const cam = S.source === 'camera' && !!c;
-    if (!PL.game && !cam && (!on || size()[0])) return stopPlay();
-    if (PL.game && cam === PL.manual && (cam || !on || size()[0])) switchCam(cam);
+    if (cam === PL.manual && (cam || !on || size()[0])) switchCam(cam);
   }
   video.hidden = S.source !== 'camera'; photo.hidden = S.source !== 'photo';
   frontal.hidden = !S.front;
@@ -401,8 +407,8 @@ function render() {
   if (S.editing || !S.tap) $('field').hidden = true;
 
   const lost = c && !c.manual && live.miss > 2 && S.source === 'camera';
-  $('status').className = 'pill' + (lost ? ' on' : c ? ' ok' : on ? ' on' : '');
-  $('statusText').textContent = lost ? 'Scheibe weg?' : c ? 'Ausgerichtet' : S.source === 'camera' ? 'Suche Scheibe' : on ? 'Testfoto' : 'Kamera aus';
+  $('status').className = 'pill' + (!on ? '' : lost ? ' on' : c ? ' ok' : on ? ' on' : '');
+  $('statusText').textContent = !on ? 'Kamera aus' : lost ? 'Scheibe weg?' : c ? 'Ausgerichtet' : S.source === 'camera' ? 'Suche Scheibe' : on ? 'Testfoto' : 'Kamera aus';
   $('btnCalib').textContent = c ? 'Nachjustieren' : 'Kalibrieren';
   $('btnGrid').setAttribute('aria-pressed', S.grid);
   $('btnFront').setAttribute('aria-pressed', S.front);
