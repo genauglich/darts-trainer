@@ -8,7 +8,7 @@ const total = t => t ? t.darts.reduce((s, d) => s + field(d).value, 0) : 0;
 
 function startPlay() {
   Object.assign(PL, { on: true, session: new Date().toISOString(), state: 'start', empty: null, ref: null, turn: null, sel: null, drag: null, last: null,
-    quiet: 0, since: 0, visible: 0, wait: false, resync: false, spread: 0, blocked: 0, frames: [], points: 0, turns: 0, error: '' });
+    quiet: 0, since: 0, visible: 0, wait: false, resync: false, spread: 0, blocked: 0, frames: [], flash: '', points: 0, turns: 0, error: '' });
   S.front = false; S.tap = null;
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   render();
@@ -52,9 +52,10 @@ function setState(s) { if (PL.state !== s) { PL.state = s; renderPlay(); } }
 
 function analyse() {
   const img = grabFrame(), [w, h] = [img.w, img.h];
-  if (!PL.empty) { // Start: Raster nachprüfen, dann die leere Scheibe merken
-    const r = Align.refine(img, pixelH(S.calib, w, h));
-    if (r.ok) saveCalib(ptsFromH(r.H, w, h));
+  if (!PL.visible) { // Keine Darts in der Scheibe: Raster still nachziehen
+    const r = Align.refine(img, pixelH(activeCalib(), w, h));
+    if (r.ok) adopt(r.H, img);
+    else if (!PL.empty) { const f = Align.find(img); if (f.ok) adopt(f.H, img); }
   }
   const H = pixelH(activeCalib(), w, h), cur = Detect.flatten(img, H);
   PL.foot = Detect.cameraFoot(H, w, h);
@@ -86,6 +87,7 @@ function analyse() {
   const r = Detect.find(PL.ref, cur, PL.foot, PL.empty);
   if (r.area > 0.12) { // Hand, Körper oder verschobenes Handy
     if (!PL.blocked) PL.blocked = Date.now();
+    else if (followMove(img)) return;
     return PL.state === 'blocked' ? renderPlay() : setState('blocked');
   }
   PL.blocked = 0;
@@ -111,7 +113,23 @@ function analyse() {
   if (PL.turn.darts.length >= 3) PL.wait = true;
   saveTurn();
   PL.state = PL.wait ? 'pull' : 'ready';
+  PL.flash = field(PL.turn.darts[PL.turn.darts.length - 1]).label;   // kurz gross zeigen, was erkannt wurde
+  clearTimeout(PL.flashT); PL.flashT = setTimeout(() => { PL.flash = ''; renderPlay(); }, 1200);
   renderPlay();
+}
+
+// Wurde das Handy verschoben? Dann neu ausrichten und weitermachen, wenn die Scheibe danach wieder gleich aussieht.
+function followMove(img) {
+  let r = Align.refine(img, pixelH(activeCalib(), img.w, img.h));
+  if (!r.ok) r = Align.find(img);
+  if (!r.ok) return false;
+  const cur = Detect.flatten(img, r.H);
+  if (Detect.changed(PL.ref, cur) > 0.06) return false;
+  saveCalib(ptsFromH(r.H, img.w, img.h));
+  PL.ref = cur; PL.blocked = 0;
+  if (!PL.visible) PL.empty = cur; else PL.spread = Detect.changed(PL.empty, cur);
+  setState(PL.wait ? 'pull' : 'ready');
+  return true;
 }
 
 /* ---------- Aufnahme ---------- */
@@ -218,14 +236,23 @@ function renderPlay() {
     c.className = 'chip' + (d ? ' set' : '') + (d && d.ask ? ' ask' : '') + (d && PL.sel === i ? ' sel' : '');
     c.setAttribute('aria-label', d ? `Dart ${i + 1}: ${field(d).label}${d.ask ? ', unsicher' : ''}` : `Dart ${i + 1}: noch nicht geworfen`);
   });
-  $('playStat').textContent = PL.error || {
-    start: 'Scheibe leer lassen, ich merke mir das Bild …', ready: t && t.closed ? 'Bereit für die nächste Aufnahme' : 'Bereit, wirf!',
-    motion: 'Bewegung …', blocked: 'Scheibe verdeckt oder Handy verschoben', pull: 'Darts herausziehen',
+  const n = t && !t.closed ? darts.length : 0;
+  const [sig, main, sub] = {
+    start: ['wait', 'Moment', 'Scheibe leer lassen'], motion: ['wait', 'Warten', 'Es bewegt sich noch etwas'],
+    ready: ['ready', 'Wirf!', n ? `Dart ${n + 1} von 3` : 'Neue Aufnahme'],
+    blocked: ['blocked', 'Stopp', 'Scheibe verdeckt oder Handy verschoben'], pull: ['pull', 'Darts ziehen', `${total(t)} Punkte`],
   }[PL.state];
-  $('playStat').className = 'pstat ' + (PL.error ? 'blocked' : PL.state);
+  const big = PL.flash || main;
+  $('go').className = `go s-${sig}` + (big.length > 7 ? ' long' : '');
+  $('goMain').textContent = big; $('goSub').textContent = PL.error || (PL.flash && sig === 'ready' ? `erkannt. ${sub}: wirf!` : sub);
+  $('frame').className = 'frame s-' + sig;
+  $('playStat').className = 'pstat s-' + (PL.error ? 'blocked' : sig);
+  const l = playLayout(); Object.assign($('dock').style, l.dock);
 
   const box = $('ask');
   box.hidden = ask < 0 || !!PL.drag;
+  $('go').hidden = !box.hidden;                    // Rückfrage braucht den Platz, das Signal steht dann oben und im Rahmen
+  $('playStat').textContent = box.hidden ? '' : main;
   if (ask >= 0) {
     const d = darts[ask];
     $('askText').textContent = d.low ? `Dart ${ask + 1} sehe ich nicht gut. Was stimmt? Oder auf der Scheibe verschieben.` : `Dart ${ask + 1} ist knapp. Was stimmt? Sonst auf der Scheibe verschieben.`;
@@ -243,6 +270,17 @@ function renderPlay() {
   const s = PL.sel != null && PL.drag ? darts[PL.sel] : null;
   $('field').hidden = !s; if (s) $('field').textContent = field(s).label;
   draw();
+}
+
+// Platz aufteilen: Scheibe plus Feld fürs Signal, darunter (hoch) oder daneben (quer)
+function playLayout() {
+  const W = stage.clientWidth, H = stage.clientHeight, m = 6;
+  if (W > H * 1.15) {
+    const size = Math.min(H, W - 200) - 2 * m, w = W - size - 2 * m;
+    return { size, cx: W - m - size / 2, cy: H / 2, dock: { left: '0', top: '0', width: w + 'px', height: H + 'px' } };
+  }
+  const size = Math.min(W, H - 150) - 2 * m, h = H - size - 2 * m;
+  return { size, cx: W / 2, cy: m + size / 2, dock: { left: '0', top: H - h + 'px', width: W + 'px', height: h + 'px' } };
 }
 
 // Farbige Scheibe mit den Darts der Aufnahme

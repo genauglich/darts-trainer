@@ -1,5 +1,5 @@
 'use strict';
-const VERSION = '0.3.1';
+const VERSION = '0.4.0';
 const KEY = 'darts.calib';          // gespeicherte Kalibrierung
 const KEY_CAM = 'darts.camera';     // Kamera wurde schon einmal erlaubt
 const VIEW_MM = 205;                // Frontalansicht zeigt ±205 mm
@@ -102,8 +102,8 @@ $('filePhoto').onchange = e => {
 
 // Aktuelles Bild in voller Auflösung (höchstens 1920 Punkte)
 const grabCv = document.createElement('canvas'), grabCx = grabCv.getContext('2d', { willReadFrequently: true });
-function grabFrame() {
-  const [w, h] = size(), k = Math.min(1, 1920 / Math.max(w, h)), W = Math.round(w * k), Hh = Math.round(h * k);
+function grabFrame(max = 1920) {
+  const [w, h] = size(), k = Math.min(1, max / Math.max(w, h)), W = Math.round(w * k), Hh = Math.round(h * k);
   if (grabCv.width !== W || grabCv.height !== Hh) { grabCv.width = W; grabCv.height = Hh; }
   grabCx.drawImage(media(), 0, 0, W, Hh);
   return { data: grabCx.getImageData(0, 0, W, Hh).data, w: W, h: Hh };
@@ -135,13 +135,39 @@ function deviation(c) {
 // Umrechnung zwischen Bildpunkten und 0..1
 const pixelH = (c, w, h) => boardToImage(c).map((v, i) => i < 3 ? v * w : i < 6 ? v * h : v);
 const ptsFromH = (H, w, h) => Board.calPoints().map(p => { const [x, y] = Board.apply(H, ...p); return [x / w, y / h]; });
-function saveCalib(pts, extra = []) {
-  const c = { pts, extra, portrait: portrait(), at: new Date().toISOString() };
+function saveCalib(pts, extra = [], manual = false) {
+  const c = { pts, extra, manual, portrait: portrait(), at: new Date().toISOString() };
   if (S.source === 'photo') S.photoCalib = c;
   else { S.calib = c; localStorage.setItem(KEY, JSON.stringify(c)); }
 }
 
-// Raster selbst ausrichten. Mit 4 gesetzten Punkten nur verfeinern, sonst die Scheibe im Bild suchen.
+// Wie weit liegen zwei Lagen auf der Scheibe höchstens auseinander (mm)?
+function shift(A, B) {
+  const inv = Board.invert(A);
+  return Math.max(...[...Board.calPoints(), [0, 0]].map(p => { const [x, y] = Board.apply(inv, ...Board.apply(B, ...p)); return Math.hypot(x - p[0], y - p[1]); }));
+}
+// Gefundene Lage übernehmen. Von Hand gesetzte Raster bleiben, solange sich das Handy nicht bewegt hat.
+function adopt(H, img) {
+  const c = activeCalib(), d = c ? shift(pixelH(c, img.w, img.h), H) : 999;
+  if (d < (c && c.manual ? 4 : 0.6)) return false;
+  saveCalib(ptsFromH(H, img.w, img.h));
+  return true;
+}
+
+// Laufend: Scheibe im Live-Bild suchen und das Raster nachziehen, ohne dass man etwas tippt
+const live = { next: 0, miss: 0 };
+setInterval(() => {
+  if (S.source !== 'camera' || S.editing || PL.on || document.hidden || video.readyState < 2 || !size()[0] || Date.now() < live.next) return;
+  const img = grabFrame(1280), c = activeCalib();
+  let r = c ? Align.refine(img, pixelH(c, img.w, img.h)) : { ok: false };
+  if (!r.ok) r = Align.find(img);
+  const before = live.miss, moved = r.ok && adopt(r.H, img);
+  live.miss = r.ok ? 0 : live.miss + 1;
+  live.next = Date.now() + (moved ? 500 : r.ok ? 2500 : Math.min(4000, 1000 + live.miss * 400));
+  if (moved || before !== live.miss) render();
+}, 250);
+
+// Beim Kalibrieren von Hand: Mit 4 gesetzten Punkten nur verfeinern, sonst die Scheibe im Bild suchen.
 function autoAlign(search) {
   if (!S.editing || !size()[0]) return;
   const img = grabFrame(), start = boardToImage(S) && pixelH(S, img.w, img.h);
@@ -156,7 +182,7 @@ function endEdit() { S.auto = null; S.editing = false; S.pts = []; S.extra = [];
 $('btnCalib').onclick = () => {
   const c = activeCalib();
   endEdit(); S.editing = true;
-  setTimeout(() => autoAlign(true), 60);
+  if (!c || !c.manual) setTimeout(() => autoAlign(true), 60);
   if (c) { S.pts = c.pts.map(p => [...p]); S.extra = (c.extra || []).map(p => p && [...p]); } // bestehende Punkte nachbessern
   S.front = false; render();
 };
@@ -164,7 +190,7 @@ $('btnCancel').onclick = () => { endEdit(); render(); };
 $('btnUndo').onclick = () => { S.auto = null; if (S.pts.length === 4) { S.pts = []; S.extra = []; } else S.pts.pop(); S.drag = null; render(); };
 $('btnSave').onclick = () => {
   if (!boardToImage(S)) return;
-  saveCalib(S.pts.map(p => [...p]), Board.EXTRA.map((_, k) => S.extra[k] || null));
+  saveCalib(S.pts.map(p => [...p]), Board.EXTRA.map((_, k) => S.extra[k] || null), !(S.auto && S.auto.ok));
   S.grid = true;
   endEdit(); render();
 };
@@ -238,8 +264,8 @@ function fit(cv) {
 }
 function frontRect() {
   const W = stage.clientWidth, H = stage.clientHeight;
-  // Beim Werfen steht die Scheibe oben, damit unten Platz für Rückfragen bleibt
-  return { cx: W / 2, cy: PL.on ? Math.min(W, H) / 2 : H / 2, s: Math.min(W, H) / (2 * VIEW_MM) };
+  if (PL.on) { const l = playLayout(); return { cx: l.cx, cy: l.cy, s: l.size / (2 * VIEW_MM) }; }
+  return { cx: W / 2, cy: H / 2, s: Math.min(W, H) / (2 * VIEW_MM) };
 }
 
 function draw() {
@@ -254,9 +280,7 @@ function draw() {
     const H = boardToImage(S), hs = handles();
     if (H) {
       Board.drawGrid(ctx, toScreen(H), { width: 1.2, font: 0 });
-      const [x, y] = toScreen(H)(...Board.polar(222, 0)); // zeigt, wo die App die 20 vermutet
-      ctx.font = '700 26px "Avenir Next Condensed", sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.lineWidth = 5; ctx.strokeStyle = '#0d1220'; ctx.strokeText('20', x, y); ctx.fillStyle = '#ffd23f'; ctx.fillText('20', x, y);
+      draw20(toScreen(H));
     }
     hs.forEach((p, i) => drawPoint(r.x + p[0] * r.w, r.y + p[1] * r.h, hs.length <= 4 ? i + 1 : '', i > 3 && !S.extra[i - 4]));
     if (S.drag) drawLoupe(r, hs[S.drag.i], H && toScreen(H));
@@ -266,6 +290,7 @@ function draw() {
   else if (c) map = toScreen(boardToImage(c));
 
   if (map) {
+    if (S.grid && !S.front) draw20(map);
     if (S.grid) Board.drawGrid(ctx, map, { font: 0 }); // die Zahlen sind auf der echten Scheibe
     if (S.tap) drawPoint(...map(...S.tap));
   } else if (S.grid) { // noch nicht kalibriert: Umriss als Ausrichtungshilfe
@@ -274,6 +299,13 @@ function draw() {
     Board.drawGrid(ctx, (x, y) => [r.x + r.w / 2 + x * s, r.y + r.h / 2 + y * s], { fill: 'rgba(255,210,63,0.12)', width: 1 });
     ctx.globalAlpha = 1;
   }
+}
+
+// Zeigt, wo die App die 20 vermutet
+function draw20(map) {
+  const [x, y] = map(...Board.polar(222, 0));
+  ctx.font = '700 26px "Avenir Next Condensed", sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.lineWidth = 5; ctx.strokeStyle = '#0d1220'; ctx.strokeText('20', x, y); ctx.fillStyle = '#ffd23f'; ctx.fillText('20', x, y);
 }
 
 function drawPoint(x, y, label, idle) {
@@ -353,15 +385,16 @@ function render() {
   $('startBox').hidden = on;
   $('top').hidden = S.editing || PL.on; $('foot').hidden = S.editing;
   $('playInfo').hidden = $('ctlPlay').hidden = !PL.on;
-  if (!PL.on) $('ask').hidden = $('btnEmpty').hidden = true;
+  $('dock').hidden = $('frame').hidden = !PL.on;
   $('calibInfo').hidden = $('ctlCalib').hidden = !S.editing;
   $('ctlLive').hidden = !on || S.editing || PL.on;
   $('btnPlay').hidden = !c || S.source !== 'camera'; $('btnCalib').classList.toggle('primary', $('btnPlay').hidden);
   stage.classList.toggle('touch', S.editing || PL.on);
   if (S.editing || !S.tap) $('field').hidden = true;
 
-  $('status').className = 'pill' + (c ? ' ok' : on ? ' on' : '');
-  $('statusText').textContent = c ? 'Kalibriert' : S.source === 'camera' ? 'Kamera läuft' : on ? 'Testfoto' : 'Kamera aus';
+  const lost = c && !c.manual && live.miss > 2 && S.source === 'camera';
+  $('status').className = 'pill' + (lost ? ' on' : c ? ' ok' : on ? ' on' : '');
+  $('statusText').textContent = lost ? 'Scheibe weg?' : c ? 'Ausgerichtet' : S.source === 'camera' ? 'Suche Scheibe' : on ? 'Testfoto' : 'Kamera aus';
   $('btnCalib').textContent = c ? 'Nachjustieren' : 'Kalibrieren';
   $('btnGrid').setAttribute('aria-pressed', S.grid);
   $('btnFront').setAttribute('aria-pressed', S.front);
@@ -380,8 +413,11 @@ function render() {
     if (S.auto && !S.auto.ok && !S.drag && ok) note = 'Automatisch ausrichten ging hier nicht. Die Punkte gelten so, wie du sie gesetzt hast.';
     if (S.auto && !S.auto.ok && !n) note = 'Ich finde die Scheibe nicht von selbst. Tippe die 4 Punkte ungefähr an, den Rest richte ich aus.';
     drawMini(n);
-  } else if (S.source === 'camera' && S.calib && !c && size()[0]) {
-    note = `Kalibriert wurde im ${S.calib.portrait ? 'Hochformat' : 'Querformat'}. Dreh das Handy zurück oder kalibriere nochmals.`;
+  } else if (lost) {
+    note = 'Ich sehe die Scheibe gerade nicht richtig. Sobald sie frei im Bild ist, richte ich das Raster neu aus.';
+  } else if (S.source === 'camera' && !c && size()[0]) {
+    note = live.miss > 3 ? 'Ich finde die Scheibe nicht. Ist sie ganz im Bild und die 20 oben? Sonst «Kalibrieren» und 4 Punkte antippen.'
+      : 'Ich suche die Scheibe. Richte das Handy so aus, dass sie ganz im Bild ist.';
   } else if (on && !c && size()[0]) {
     note = 'Scheibe ungefähr in den Umriss bringen, dann «Kalibrieren».';
   }
@@ -391,7 +427,7 @@ function render() {
   if (S.front) drawFrontal();
 }
 
-new ResizeObserver(() => { draw(); if (S.front) drawFrontal(); }).observe(stage);
+new ResizeObserver(() => { if (PL.on) return renderPlay(); draw(); if (S.front) drawFrontal(); }).observe(stage);
 for (const t of ['loadedmetadata', 'resize']) video.addEventListener(t, render);
 initPlay();
 $('version').textContent = 'Version ' + VERSION;

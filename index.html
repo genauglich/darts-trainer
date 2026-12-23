@@ -34,7 +34,7 @@
   <div class="sum" id="sum" role="status">0</div>
   <div class="side">
     <div class="chips"><button class="chip"></button><button class="chip"></button><button class="chip"></button></div>
-    <div class="pstat" id="playStat" role="status"></div>
+    <div class="pstat" id="playStat"></div>
   </div>
 </header>
 
@@ -51,8 +51,11 @@
     <p class="err" id="camError" role="alert" hidden></p>
   </div>
   <div class="field" id="field" role="status" hidden></div>
-  <div class="askbox" id="ask" hidden><div id="askText"></div><div class="opts" id="askOpts"></div></div>
-  <button class="btn primary act" id="btnEmpty" hidden>Scheibe ist leer, neu merken</button>
+  <div class="dock" id="dock" hidden>
+    <div class="go" id="go" role="status"><div class="go-main" id="goMain"></div><div class="go-sub" id="goSub"></div></div>
+    <div class="askbox" id="ask" hidden><div id="askText"></div><div class="opts" id="askOpts"></div></div>
+    <button class="btn primary" id="btnEmpty" hidden>Scheibe ist leer</button>
+  </div>
   <div class="note" id="note" role="status" hidden></div>
 </main>
 
@@ -79,6 +82,8 @@
   <input type="file" id="filePhoto" accept="image/*" hidden>
   <span id="version"></span>
 </footer>
+
+<div class="frame" id="frame" hidden></div>
 
 <script src="js/board.js"></script>
 <script src="js/align.js"></script>
