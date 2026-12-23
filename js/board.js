@@ -13,6 +13,8 @@ const Board = (() => {
   ];
 
   const polar = (r, deg) => { const a = deg * Math.PI / 180; return [r * Math.sin(a), -r * Math.cos(a)]; };
+  // Zusätzliche Punkte zum Feinjustieren: dazwischen auf dem Doppelring, plus Bull-Mitte
+  const EXTRA = [45, 135, 225, 315].map(d => polar(R.doubleOut, d)).concat([[0, 0]]);
   const calPoints = () => CAL.map(c => polar(R.doubleOut, c.deg));
 
   // Gauss-Jordan mit Pivotsuche
@@ -32,16 +34,33 @@ const Board = (() => {
     return M.map((r, i) => r[n] / r[i]);
   }
 
-  // Homographie (3x3, zeilenweise), die 4 Punkte src auf dst abbildet
+  // Homographie (3x3, zeilenweise), die src (mm) bestmöglich auf dst (Bild) abbildet.
+  // 4 Punkte: exakt. Mehr Punkte: kleinste Quadrate, Messfehler gleichen sich aus.
   function homography(src, dst) {
-    const A = [], b = [];
-    for (let i = 0; i < 4; i++) {
-      const [x, y] = src[i], [u, v] = dst[i];
-      A.push([x, y, 1, 0, 0, 0, -u * x, -u * y]); b.push(u);
-      A.push([0, 0, 0, x, y, 1, -v * x, -v * y]); b.push(v);
+    const s = R.doubleOut; // mm auf ungefähr -1..1 bringen, damit die Rechnung stabil bleibt
+    let h = null;
+    for (let round = 0; round < 5; round++) {
+      const N = Array.from({ length: 8 }, () => Array(8).fill(0)), t = Array(8).fill(0);
+      src.forEach(([X, Y], i) => {
+        const x = X / s, y = Y / s, [u, v] = dst[i];
+        const w = h ? 1 / (h[6] * x + h[7] * y + 1) : 1; // gewichtet, damit der Abstand im Bild zählt
+        for (const [row, b] of [[[x, y, 1, 0, 0, 0, -u * x, -u * y], u], [[0, 0, 0, x, y, 1, -v * x, -v * y], v]]) {
+          for (let a = 0; a < 8; a++) {
+            t[a] += w * w * row[a] * b;
+            for (let c = 0; c < 8; c++) N[a][c] += w * w * row[a] * row[c];
+          }
+        }
+      });
+      h = solve(N, t);
+      if (!h) return null;
+      if (src.length === 4) break;
     }
-    const h = solve(A, b);
-    return h && [...h, 1];
+    return [h[0] / s, h[1] / s, h[2], h[3] / s, h[4] / s, h[5], h[6] / s, h[7] / s, 1];
+  }
+
+  function invert([a, b, c, d, e, f, g, h, i]) {
+    const m = [e * i - f * h, c * h - b * i, b * f - c * e, f * g - d * i, a * i - c * g, c * d - a * f, d * h - e * g, b * g - a * h, a * e - b * d];
+    return m.map(v => v / m[8]);
   }
 
   function apply(H, x, y) {
@@ -93,5 +112,5 @@ const Board = (() => {
     ORDER.forEach((n, k) => ctx.fillText(n, ...map(...polar(190, k * 18))));
   }
 
-  return { R, ORDER, CAL, polar, calPoints, homography, apply, validQuad, score, drawGrid };
+  return { R, ORDER, CAL, EXTRA, polar, calPoints, homography, invert, apply, validQuad, score, drawGrid };
 })();

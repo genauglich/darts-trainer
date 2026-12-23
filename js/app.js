@@ -1,5 +1,5 @@
 'use strict';
-const VERSION = '0.1.0';
+const VERSION = '0.2.0';
 const KEY = 'darts.calib';          // gespeicherte Kalibrierung
 const KEY_CAM = 'darts.camera';     // Kamera wurde schon einmal erlaubt
 const VIEW_MM = 205;                // Frontalansicht zeigt ±205 mm
@@ -11,11 +11,12 @@ const ctx = overlay.getContext('2d');
 const S = {
   source: null,       // null | 'camera' | 'photo'
   stream: null,
-  calib: load(),      // { pts: [[x,y] x4] (0..1 im Bild), portrait, at }
+  calib: load(),      // { pts: [[x,y] x4], extra: [[x,y]|null x5] (0..1 im Bild), portrait, at }
   photoCalib: null,   // Kalibrierung fürs Testfoto, wird nicht gespeichert
   editing: false,
   pts: [],
-  drag: null,         // { i, id, x, y }
+  extra: [],          // gezogene Zusatzpunkte, Reihenfolge wie Board.EXTRA
+  drag: null,         // { i, id, x, y }, i ab 4 = Zusatzpunkt
   grid: true,
   front: false,
   tap: null,          // angetippte Stelle (mm) zur Kontrolle
@@ -105,17 +106,34 @@ function activeCalib() {
 }
 
 // Homographie: Scheibe (mm) → Bild (0..1)
-function boardToImage(pts) { return Board.validQuad(pts) ? Board.homography(Board.calPoints(), pts) : null; }
-function imageToBoard(pts) { return Board.validQuad(pts) ? Board.homography(pts, Board.calPoints()) : null; }
+function boardToImage({ pts, extra = [] }) {
+  if (!Board.validQuad(pts)) return null;
+  const src = Board.calPoints(), dst = [...pts];
+  extra.forEach((p, k) => { if (p) { src.push(Board.EXTRA[k]); dst.push(p); } });
+  return Board.homography(src, dst);
+}
+const imageToBoard = c => Board.invert(boardToImage(c));
 
-function endEdit() { S.editing = false; S.pts = []; S.drag = null; S.tap = null; }
+// Wie weit liegen die gesetzten Punkte im Schnitt neben dem Raster (mm)?
+function deviation(c) {
+  const inv = imageToBoard(c), ref = [...Board.calPoints(), ...Board.EXTRA];
+  const d = [...c.pts, ...c.extra].map((p, i) => p && Math.hypot(...Board.apply(inv, ...p).map((v, a) => v - ref[i][a]))).filter(v => v != null);
+  return d.reduce((a, b) => a + b, 0) / d.length;
+}
 
-$('btnCalib').onclick = () => { endEdit(); S.editing = true; S.front = false; render(); };
+function endEdit() { S.editing = false; S.pts = []; S.extra = []; S.drag = null; S.tap = null; }
+
+$('btnCalib').onclick = () => {
+  const c = activeCalib();
+  endEdit(); S.editing = true;
+  if (c) { S.pts = c.pts.map(p => [...p]); S.extra = (c.extra || []).map(p => p && [...p]); } // bestehende Punkte nachbessern
+  S.front = false; render();
+};
 $('btnCancel').onclick = () => { endEdit(); render(); };
-$('btnUndo').onclick = () => { S.pts.pop(); S.drag = null; render(); };
+$('btnUndo').onclick = () => { if (S.pts.length === 4) { S.pts = []; S.extra = []; } else S.pts.pop(); S.drag = null; render(); };
 $('btnSave').onclick = () => {
-  if (!boardToImage(S.pts)) return;
-  const c = { pts: S.pts.map(p => [...p]), portrait: portrait(), at: new Date().toISOString() };
+  if (!boardToImage(S)) return;
+  const c = { pts: S.pts.map(p => [...p]), extra: Board.EXTRA.map((_, k) => S.extra[k] || null), portrait: portrait(), at: new Date().toISOString() };
   if (S.source === 'photo') S.photoCalib = c;
   else { S.calib = c; localStorage.setItem(KEY, JSON.stringify(c)); }
   S.grid = true;
@@ -123,6 +141,12 @@ $('btnSave').onclick = () => {
 };
 $('btnGrid').onclick = () => { S.grid = !S.grid; render(); };
 $('btnFront').onclick = () => { S.front = !S.front; S.tap = null; render(); };
+
+// Alle greifbaren Punkte: die 4 gesetzten, danach die Zusatzpunkte (gezogen oder von der App vorgeschlagen)
+function handles() {
+  const H = S.pts.length === 4 && boardToImage(S);
+  return H ? [...S.pts, ...Board.EXTRA.map((m, k) => S.extra[k] || Board.apply(H, ...m))] : S.pts;
+}
 
 const DRAG_GAIN = 0.4;  // Punkt bewegt sich langsamer als der Finger, damit man genau trifft
 const pos = e => { const b = stage.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; };
@@ -133,7 +157,7 @@ overlay.addEventListener('pointerdown', e => {
   if (!S.editing) return tapField(x, y, n);
   // bestehenden Punkt in der Nähe greifen, sonst neuen setzen
   let i = -1, best = 32;
-  S.pts.forEach((p, k) => { const d = Math.hypot(r.x + p[0] * r.w - x, r.y + p[1] * r.h - y); if (d < best) { best = d; i = k; } });
+  handles().forEach((p, k) => { const d = Math.hypot(r.x + p[0] * r.w - x, r.y + p[1] * r.h - y); if (d < best) { best = d; i = k; } });
   if (i < 0) {
     if (S.pts.length === 4 || n[0] < 0 || n[0] > 1 || n[1] < 0 || n[1] > 1) return;
     i = S.pts.push(n) - 1;
@@ -145,7 +169,9 @@ overlay.addEventListener('pointerdown', e => {
 overlay.addEventListener('pointermove', e => {
   if (!S.drag || e.pointerId !== S.drag.id) return;
   const r = rect(); if (!r) return;
-  const [x, y] = pos(e), p = S.pts[S.drag.i], cl = v => Math.min(1, Math.max(0, v));
+  const [x, y] = pos(e), k = S.drag.i - 4, cl = v => Math.min(1, Math.max(0, v));
+  if (x === S.drag.x && y === S.drag.y) return;
+  const p = k < 0 ? S.pts[S.drag.i] : S.extra[k] || (S.extra[k] = handles()[S.drag.i]); // erst beim Ziehen zählt der Zusatzpunkt
   p[0] = cl(p[0] + (x - S.drag.x) * DRAG_GAIN / r.w);
   p[1] = cl(p[1] + (y - S.drag.y) * DRAG_GAIN / r.h);
   S.drag.x = x; S.drag.y = y;
@@ -161,7 +187,7 @@ function tapField(x, y, n) {
   const c = activeCalib(); if (!c) return;
   let mm;
   if (S.front) { const f = frontRect(); mm = [(x - f.cx) / f.s, (y - f.cy) / f.s]; }
-  else mm = Board.apply(imageToBoard(c.pts), ...n);
+  else mm = Board.apply(imageToBoard(c), ...n);
   S.tap = mm;
   $('field').textContent = Board.score(...mm).label;
   $('field').hidden = false;
@@ -190,14 +216,14 @@ function draw() {
   let map = null;
 
   if (S.editing) {
-    const H = boardToImage(S.pts);
+    const H = boardToImage(S), hs = handles();
     if (H) Board.drawGrid(ctx, toScreen(H), { width: 1.2, font: 0 });
-    S.pts.forEach((p, i) => drawPoint(r.x + p[0] * r.w, r.y + p[1] * r.h, i + 1));
-    if (S.drag) drawLoupe(r, S.pts[S.drag.i], H && toScreen(H));
+    hs.forEach((p, i) => drawPoint(r.x + p[0] * r.w, r.y + p[1] * r.h, hs.length <= 4 ? i + 1 : '', i > 3 && !S.extra[i - 4]));
+    if (S.drag) drawLoupe(r, hs[S.drag.i], H && toScreen(H));
     return;
   }
   if (c && S.front) { const f = frontRect(); map = (x, y) => [f.cx + x * f.s, f.cy + y * f.s]; }
-  else if (c) map = toScreen(boardToImage(c.pts));
+  else if (c) map = toScreen(boardToImage(c));
 
   if (map) {
     if (S.grid) Board.drawGrid(ctx, map, { font: 0 }); // die Zahlen sind auf der echten Scheibe
@@ -210,11 +236,12 @@ function draw() {
   }
 }
 
-function drawPoint(x, y, label) {
+function drawPoint(x, y, label, idle) {
+  const col = idle ? '#ffd23f' : '#fff';
   ctx.lineWidth = 4; ctx.strokeStyle = '#0d1220';
   ctx.beginPath(); ctx.arc(x, y, 9, 0, 7); ctx.stroke();
-  ctx.lineWidth = 2; ctx.strokeStyle = '#fff'; ctx.stroke();
-  ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(x, y, 1.8, 0, 7); ctx.fill();
+  ctx.lineWidth = 2; ctx.strokeStyle = col; ctx.stroke();
+  ctx.fillStyle = col; ctx.beginPath(); ctx.arc(x, y, 1.8, 0, 7); ctx.fill();
   if (label) {
     ctx.font = '700 18px "Avenir Next Condensed", sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.lineWidth = 4; ctx.strokeStyle = '#0d1220'; ctx.strokeText(label, x + 19, y - 15); ctx.fillText(label, x + 19, y - 15);
@@ -250,7 +277,7 @@ function drawFrontal() {
   if (grab.width !== W || grab.height !== Hh) { grab.width = W; grab.height = Hh; }
   grabCtx.drawImage(media(), 0, 0, W, Hh);
   const src = new Uint32Array(grabCtx.getImageData(0, 0, W, Hh).data.buffer), out = new Uint32Array(flatImg.data.buffer);
-  const H = boardToImage(c.pts), step = 2 * VIEW_MM / 480;
+  const H = boardToImage(c), step = 2 * VIEW_MM / 480;
   for (let j = 0, o = 0; j < 480; j++) {
     const y = (j + 0.5) * step - VIEW_MM;
     for (let i = 0; i < 480; i++, o++) {
@@ -291,7 +318,7 @@ function render() {
 
   $('status').className = 'pill' + (c ? ' ok' : on ? ' on' : '');
   $('statusText').textContent = c ? 'Kalibriert' : S.source === 'camera' ? 'Kamera läuft' : on ? 'Testfoto' : 'Kamera aus';
-  $('btnCalib').textContent = c ? 'Neu kalibrieren' : 'Kalibrieren';
+  $('btnCalib').textContent = c ? 'Nachjustieren' : 'Kalibrieren';
   $('btnGrid').setAttribute('aria-pressed', S.grid);
   $('btnFront').setAttribute('aria-pressed', S.front);
   $('btnFront').disabled = !c;
@@ -299,16 +326,16 @@ function render() {
 
   let note = '';
   if (S.editing) {
-    const ok = !!boardToImage(S.pts), done = n === 4;
-    $('calibStep').textContent = done ? 'Alle 4 Punkte gesetzt' : `Punkt ${n + 1} von 4`;
+    const ok = !!boardToImage(S), done = n === 4;
+    $('calibStep').textContent = done ? (ok && S.extra.some(Boolean) ? `Abweichung ca. ${deviation({ pts: S.pts, extra: Board.EXTRA.map((_, k) => S.extra[k] || null) }).toFixed(1).replace('.', ',')} mm` : 'Alle 4 Punkte gesetzt') : `Punkt ${n + 1} von 4`;
     $('calibWhat').textContent = done ? 'Passt das Raster?' : 'Grenze ' + Board.CAL[n].label;
-    $('calibHint').textContent = done ? 'Punkte lassen sich noch schieben. Dann speichern.'
+    $('calibHint').textContent = done ? 'Wo es nicht genau stimmt, den nächsten Kreis zurechtziehen. Dann speichern.'
       : n ? 'Wieder am äusseren Rand des Doppelrings.' : 'Äusserer Rand des Doppelrings. Finger liegen lassen und schieben, die Lupe zeigt die Stelle.';
-    $('btnSave').disabled = !ok; $('btnUndo').disabled = !n;
-    if (done && !ok) note = 'Die Punkte liegen nicht in der richtigen Reihenfolge. Tippe «Zurück» und setze sie nochmals: 20|1, 6|10, 3|19, 11|14.';
+    $('btnSave').disabled = !ok; $('btnUndo').disabled = !n; $('btnUndo').textContent = done ? 'Von vorn' : 'Zurück';
+    if (done && !ok) note = 'Die Punkte liegen nicht in der richtigen Reihenfolge. Tippe «Von vorn» und setze sie nochmals: 20|1, 6|10, 3|19, 11|14.';
     drawMini(n);
   } else if (S.source === 'camera' && S.calib && !c && size()[0]) {
-    note = `Kalibriert wurde im ${S.calib.portrait ? 'Hochformat' : 'Querformat'}. Dreh das Handy zurück oder kalibriere neu.`;
+    note = `Kalibriert wurde im ${S.calib.portrait ? 'Hochformat' : 'Querformat'}. Dreh das Handy zurück oder kalibriere nochmals.`;
   } else if (on && !c && size()[0]) {
     note = 'Scheibe ungefähr in den Umriss bringen, dann «Kalibrieren».';
   }
