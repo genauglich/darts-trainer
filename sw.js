@@ -1,5 +1,5 @@
 // Offline-Betrieb: immer zuerst die neueste Version aus dem Netz, sonst aus dem Zwischenspeicher.
-const CACHE = 'darts-v14';
+const CACHE = 'darts-v15';
 const FILES = ['./', 'index.html', 'css/app.css', 'js/board.js', 'js/align.js', 'js/detect.js', 'js/store.js', 'js/modes.js', 'js/stats.js', 'js/sound.js', 'js/play.js', 'js/app.js', 'js/home.js', 'js/trend.js', 'js/backup.js', 'js/history.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 

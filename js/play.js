@@ -36,7 +36,7 @@ function switchCam(cam) {
 
 function startPlay(game) {
   Object.assign(PL, { on: true, game: game || null, paused: false, fix: false, pick: false, pad: false, padOnce: false, mult: '', anyway: false, addOld: false, session: new Date().toISOString(), state: 'start', empty: null, ref: null, turn: null, sel: null, drag: null, last: null,
-    quiet: 0, since: 0, visible: 0, wait: false, resync: false, masks: [], old: null, soft: 0, bare: 0, peekAt: 0, fixH: null, pushed: 0, blocked: 0, frames: [], flash: '', points: 0, turns: 0, error: '' });
+    quiet: 0, since: 0, visible: 0, wait: false, resync: false, masks: [], old: null, soft: 0, bare: 0, peekAt: 0, calm: null, calmAt: 0, calmOk: 0, drift: null, rough: false, fixH: null, pushed: 0, blocked: 0, frames: [], flash: '', points: 0, turns: 0, error: '' });
   if (game) PL.turn = lastOf(game.turns) || null;
   recount(); switchCam(S.source === 'camera' && !!activeCalib());
   S.front = false; S.tap = null; keepAwake(); live.next = 0;
@@ -82,16 +82,21 @@ setInterval(() => {
   if (m > limit || slow > 3 * limit) {
     PL.quiet = 0;
     if (PL.gone) return;
-    if (PL.state === 'ready') setState('motion');
+    if (PL.state === 'ready' && now - PL.calmOk > 1000) setState('motion');
     // Lange unruhig: steht das Handy noch richtig? (beim Darts ziehen steht man davor, dort nicht)
     PL.stir = PL.stir || now;
+    if (PL.state !== 'pull' && (empty || PL.soft || now - PL.calmOk < 1000 || now - PL.stir > 1000) && now - PL.calmAt > 250) {
+      const ok = calm(); PL.calmAt = Date.now();
+      if (ok) { PL.calmOk = PL.calmAt; PL.fail = 0; PL.stir = now; PL.still = PL.last; return analyse(true); }
+    }
+    if (PL.soft && now - PL.softAt < 8000) PL.soft = now;   // solange jemand an der Scheibe hantiert, zählt noch nichts als Wurf
     if (PL.state !== 'pull' && now - PL.stir > (empty ? 1500 : 4000)) {
       const img = grabFrame(1280); PL.stir = now - (empty ? 500 : 2500);
       if (Align.refine(img, pixelH(activeCalib(), img.w, img.h)).ok) PL.fail = 0; else if (++PL.fail > 1 || empty) lose();
     }
     return;
   }
-  PL.quiet++; PL.stir = PL.fail = 0;
+  if (++PL.quiet >= QUIET) { PL.stir = PL.fail = 0; PL.calm = null; }   // ein kurzer ruhiger Moment zählt noch nicht
   if (PL.gone) { if (PL.found && PL.quiet > QUIET) refound(); return; }
   if (PL.quiet === QUIET || (PL.quiet > QUIET && now - PL.since > (PL.soft ? 400 : PL.state === 'pull' ? 1200 : 3000))) { PL.since = now; PL.still = PL.last; analyse(); }
 }, TICK);
@@ -114,6 +119,17 @@ function boardEmpty(cur, pulled) {
   Object.assign(PL, { visible: 0, wait: false, blocked: 0, masks: [], soft: 0, bare: 0 });
 }
 
+// Das ganze Bild ist unruhig (Licht flackert, jemand bewegt sich daneben), aber die Scheibe selbst?
+// Sie gilt als ruhig, wenn zwei frontale Ansichten hintereinander praktisch gleich sind.
+function calm() {
+  const img = grabFrame(), c = activeCalib(), H = pixelH(c, img.w, img.h), r = Align.refine(img, H), was = PL.calm;
+  if (!r.ok) { PL.calm = null; return false; }
+  PL.calm = Detect.flatten(img, c.manual ? H : r.H);
+  if (!was) return false;
+  PL.drift = Detect.difference(was, PL.calm);
+  return (PL.level = Detect.changed(was, PL.calm, PL.drift)) < 0.0015;
+}
+
 // Beim Ziehen steht man vor der Scheibe, das Bild wird lange nicht ruhig. Darum schon in der Bewegung nachsehen,
 // ob alle Darts weg sind: zweimal hintereinander = Aufnahme fertig. Das neue Bild der leeren Scheibe kommt danach in Ruhe (soft).
 function peek() {
@@ -122,7 +138,7 @@ function peek() {
   if (Detect.changed(PL.empty, cur, d) > 0.15 || !PL.masks.every(m => Detect.left(d, m) < 0.3)) { PL.bare = 0; return; }
   if (++PL.bare < 2) return;
   closeTurn();
-  Object.assign(PL, { ref: PL.empty, old: PL.empty, visible: 0, wait: false, blocked: 0, masks: [], bare: 0, soft: Date.now(), quiet: 0 });
+  Object.assign(PL, { ref: PL.empty, old: PL.empty, visible: 0, wait: false, blocked: 0, masks: [], bare: 0, soft: Date.now(), softAt: Date.now(), quiet: 0 });
   setState('ready');
 }
 
@@ -144,7 +160,8 @@ function steady(img) {
   return { ok: true, cover: r.cover, H: G, cur: now };
 }
 
-function analyse() {
+// rough: rund um die Scheibe bewegt sich etwas. Dann zählt nur, was auf der Scheibe steckt und sich nicht bewegt.
+function analyse(rough) {
   if (gameOver() && PL.turn.closed) return;
   const img = grabFrame(), [w, h] = [img.w, img.h];
   let at = steady(img);
@@ -156,7 +173,7 @@ function analyse() {
   const { H, cur } = at;
   PL.foot = Detect.cameraFoot(H, w, h);
   if (!PL.empty) {
-    boardEmpty(cur);
+    boardEmpty(cur); PL.rough = !!rough;
     PL.frames = [frame('leer')];
     return setState('ready');
   }
@@ -186,6 +203,11 @@ function analyse() {
   }
 
   const r = Detect.find(PL.ref, cur, PL.foot, PL.empty);
+  if (rough) PL.rough = true;
+  if (PL.rough) {
+    r.darts = r.darts.filter(b => Math.hypot(b.x, b.y) < 185 && !(rough && PL.drift && Detect.left(PL.drift, b.mask) > 0.3));
+    if (!rough && !PL.visible && !r.darts.length && r.area < 0.02) { boardEmpty(cur, true); PL.rough = false; return setState('ready'); }   // jetzt ist alles ruhig: sauberes Bild merken
+  }
   if (PL.soft && r.area <= 0.12) { // Darts eben gezogen: erst die freie Scheibe sehen, eine Hand davor ist kein Wurf
     if ((!r.darts.length && r.area < 0.02) || (!r.darts.length && Date.now() - PL.soft > 2500)) { boardEmpty(cur, true); return setState('ready'); }
     if (Date.now() - PL.soft < 2500) return;
@@ -445,11 +467,11 @@ function renderPlay() {
   const goal = show && show.goal && !aim ? `Ziel ${show.goal}` : '';
   const off = S.source !== 'camera', find = searching();
   const [sig, main, sub] = find ? ['wait', off ? (S.starting ? 'Kamera startet' : 'Kamera ist aus') : PL.gone && PL.found ? 'Gefunden' : PL.empty || PL.old ? 'Scheibe verloren' : 'Suche Scheibe', off ? (S.starting ? 'Falls das Handy fragt: «Erlauben»' : 'Starten und «Erlauben» wählen') : S.hint || (PL.found ? 'Handy ruhig stehen lassen' : 'Handy so stellen, dass sie ganz im Bild ist')] : gameOver() && t.closed ? ['wait', 'Korrigieren', darts.some(d => d.ask) ? '' : 'Dart oben antippen, dann «Fertig»'] : {
-    start: ['wait', 'Moment', 'Scheibe leer lassen'], motion: ['wait', 'Warten', 'Es bewegt sich noch etwas'],
+    start: ['wait', aim || who || 'Moment', aim || who ? 'Gleich bereit, Scheibe kurz frei lassen' : 'Scheibe kurz frei lassen'], motion: ['wait', 'Warten', 'Es bewegt sich noch etwas'],
     ready: ['ready', aim || who || 'Wirf!', [show && show.sub, show && show.tie ? 'Gleichstand, nochmals' : '', later ? `dann ${later}` : goal, aim || who ? 'Wirf!' : '', PL.game && PL.game.mode === 'bull' ? '' : n || v ? `Dart ${n + 1} von 3` : 'Neue Aufnahme'].filter(Boolean).join(' · ')],
     blocked: ['blocked', 'Stopp', 'Scheibe verdeckt oder Handy verschoben. Frei? Hier tippen'], pull: check && !PL.manual ? ['pull', darts.map(d => field(d).label === '0' ? '–' : field(d).label).join(' · '), `${total(t)} Punkte. Stimmt? Darts ziehen. Sonst Dart oben antippen`] : PL.manual ? ['pull', note || `${total(t)} Punkte`, '«Weiter» oder nächsten Dart eintippen'] : ['pull', PL.game && PL.game.mode === 'bull' ? 'Dart ziehen' : 'Darts ziehen', `${note || `${total(t)} Punkte`} · Tippen = weiter`],
   }[PL.state];
-  $('goWho').textContent = PL.state === 'ready' && aim && !PL.flash && !gameOver() ? who : '';
+  $('goWho').textContent = !find && (PL.state === 'ready' || PL.state === 'start') && aim && !PL.flash && !gameOver() ? who : '';
   const big = !find && !check && PL.flash || main;
   $('go').className = `go s-${sig}` + (big.length > 14 ? ' xlong' : big.length > 7 ? ' long' : '');
   $('goMain').textContent = big; $('goSub').textContent = PL.error || (!find && PL.flash && sig === 'ready' ? `${lastOf(darts) && lastOf(darts).ask ? 'vermutlich' : 'erkannt'}. Dart ${n + 1} von 3: wirf!` : sub);
