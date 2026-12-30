@@ -32,16 +32,21 @@ body { display: flex; flex-direction: column; height: 100dvh; overflow: hidden;
 .num { min-width: 0; text-align: center; } .num.turn { border-left: 2px solid var(--line); }
 .cap { font-size: 17px; font-weight: 600; color: var(--muted); line-height: 1.1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sum { font-family: var(--head); font-weight: 700; font-size: 104px; line-height: .95; color: var(--accent); font-variant-numeric: tabular-nums; }
-.sum.small { font-size: 72px; color: var(--text); line-height: 1.2; }
+.sum.small { font-size: 64px; color: var(--text); line-height: 1.05; }
+.avg { font-family: var(--head); font-weight: 700; font-size: 23px; line-height: 1.1; white-space: nowrap; }
+/* Wem gehören die Darts darunter? */
+.last { display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 36px; padding: 0 10px; border: 2px solid transparent; border-radius: 12px; background: none; color: var(--text); font: 600 17px -apple-system, system-ui, sans-serif; text-align: left; }
+.last span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .last u { flex: none; }
+.last.old { border-color: var(--line); color: var(--muted); cursor: pointer; } .last.on { background: #f1f3f8; border-color: #f1f3f8; color: #0d1220; }
 .play.old:not(.game) .sum, .play.old .sum.small { color: var(--muted); }
-.play.old .chip.set { opacity: .55; }
+.play.old:not(.fixing) .chip.set { opacity: .55; }
 .score { font-size: 17px; font-weight: 600; color: var(--muted); text-align: center; }
 .score.tiles { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; }
 .tile { display: flex; justify-content: space-between; align-items: center; gap: 6px; border: 2px solid var(--line); border-radius: 12px; padding: 2px 8px; min-width: 0; }
 .tile.on { border-color: var(--accent); color: var(--accent); }
-.tile span { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tile span { display: flex; min-width: 0; font-size: 15px; white-space: nowrap; } .tile em { font-style: normal; overflow: hidden; text-overflow: ellipsis; }
 .tile b { font-family: var(--head); font-size: 28px; line-height: 1.1; white-space: nowrap; }
-.score.tiles.many .tile { flex-direction: column; gap: 0; }
+.score.tiles.many .tile { flex-direction: column; gap: 0; } .score.tiles.many .tile span { max-width: 100%; }
 .chips { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
 .chip { min-height: 54px; padding: 0; border-radius: 12px; border: 2px dashed var(--line); background: none; color: var(--muted); font-family: var(--head); font-weight: 700; font-size: 36px; line-height: 1; white-space: nowrap; cursor: pointer; }
 .chip.next { border-color: var(--accent); }
@@ -71,9 +76,12 @@ body { display: flex; flex-direction: column; height: 100dvh; overflow: hidden;
 .cambar .btn { min-height: 44px; font-size: 18px; padding: 0 12px; }
 .zoom { flex: 1; display: flex; align-items: center; gap: 10px; font-weight: 600; font-variant-numeric: tabular-nums; } .zoom input { flex: 1; min-width: 0; height: 40px; accent-color: var(--accent); }
 
-.pad { position: absolute; display: grid; grid-template-columns: repeat(10, 1fr); grid-template-rows: repeat(6, minmax(0, 1fr)); gap: 6px; padding: 8px; background: var(--bg); border-radius: 18px; }
-.pad .btn { min-height: 0; grid-column: span 2; font-size: 26px; padding: 0; } .pad .wide { grid-column: span 5; font-size: 24px; }
-.pad .small { font-size: 20px; } .pad .two { grid-column: span 4; }
+.pad { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(20, 1fr); grid-template-rows: repeat(6, minmax(0, 1fr)); gap: 6px; padding: 8px 14px; background: var(--bg); }
+.pad .btn { min-height: 0; grid-column: span 4; font-size: 38px; line-height: 1; padding: 0; } .pad .wide { grid-column: span 6; font-size: 27px; } .pad .back { grid-column: span 8; }
+.pad .b25, .pad .bull { grid-column: span 6; font-size: 32px; } .pad .miss { grid-column: span 8; font-size: 27px; }
+.pad.flat { grid-template-columns: repeat(21, 1fr); grid-template-rows: repeat(5, minmax(0, 1fr)); } .pad.flat .btn { grid-column: span 3; } .pad.flat .wide { grid-column: span 7; } .pad.flat .bull { grid-column: span 10; } .pad.flat .miss { grid-column: span 11; }
+.pad .back { color: var(--accent); }
+.typing .foot { display: none; } .typing #ctlPlay { padding-bottom: 14px; }
 .pad .mult[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
 
 /* Startseite, Einstellungen, Resultat */
@@ -86,8 +94,13 @@ body { display: flex; flex-direction: column; height: 100dvh; overflow: hidden;
 .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
 .card { min-height: 104px; border: 2px solid var(--line); border-radius: 18px; background: var(--panel); color: var(--text); padding: 12px 14px; display: flex; flex-direction: column; justify-content: space-between; text-align: left; font-family: inherit; cursor: pointer; }
 .card-name { font-family: var(--head); font-weight: 700; font-size: 27px; line-height: 1.05; }
-.card:nth-child(2) .card-name { color: var(--accent); font-size: 40px; }
+.card:first-child .card-name { color: var(--accent); font-size: 40px; }
 .card-sub { font-size: 15px; color: var(--muted); }
+.top .brand { white-space: nowrap; } .page .top { gap: 8px; } .page .top .brand { font-size: 23px; } .page .pill { font-size: 14px; padding: 6px 10px; gap: 6px; margin-left: auto; min-width: 0; } .page .pill .dot { flex: none; } .page .pill span:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.btn.menu { min-height: 46px; padding: 0 12px; font-size: 20px; flex: none; }
+.mlist { border: 2px solid var(--line); border-radius: 18px; overflow: hidden; }
+.mrow { display: flex; justify-content: space-between; align-items: center; width: 100%; min-height: 76px; padding: 10px 16px; border: 0; background: var(--panel); color: var(--text); font: 600 19px -apple-system, system-ui, sans-serif; text-align: left; cursor: pointer; } .mrow + .mrow { border-top: 1px solid var(--line); }
+.mrow b, .mrow span { display: block; } .mrow span { margin-top: 2px; font-size: 15px; font-weight: 400; color: var(--muted); } .mrow i { font-style: normal; font-size: 30px; color: var(--muted); }
 .resume { display: grid; } .panel > .link, .resume .link { color: var(--muted); font-size: 16px; }
 .seg, .row2 { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; }
 .seg .btn { min-height: 54px; }
@@ -139,7 +152,7 @@ body { display: flex; flex-direction: column; height: 100dvh; overflow: hidden;
 .foot { display: flex; justify-content: space-between; align-items: center; padding: 0 16px 4px; font-size: 14px; color: var(--muted); }
 .link { background: none; border: 0; padding: 10px 0; min-height: 40px; font: inherit; color: inherit; text-decoration: underline; cursor: pointer; }
 
-#ctlPlay { grid-template-columns: 1fr 1fr 1fr 1.9fr; gap: 8px; padding-left: 14px; padding-right: 14px; }
+#ctlPlay { grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.6fr); gap: 8px; padding-left: 14px; padding-right: 14px; }
 #ctlPlay .btn { font-size: 19px; white-space: normal; line-height: 1.05; padding: 0 2px; }
 #ctlPlay #btnNext { min-height: 76px; font-size: 28px; }
 #ctlLive { grid-template-columns: 1.7fr 1fr 1fr; }
@@ -150,12 +163,15 @@ body { display: flex; flex-direction: column; height: 100dvh; overflow: hidden;
   body { display: grid; grid-template-columns: minmax(0, 1fr) 220px; grid-template-rows: auto minmax(0, 1fr) auto; }
   .stage { grid-column: 1; grid-row: 1 / 4; }
   .play { grid-column: 2; grid-row: 1; gap: 4px; padding: 10px 12px 4px; }
-  .sum { font-size: 62px; } .sum.small { font-size: 44px; } .cap { font-size: 13px; } .chip { min-height: 40px; font-size: 24px; } .pstat { font-size: 20px; }
+  .sum { font-size: 62px; } .sum.small { font-size: 42px; } .avg { font-size: 15px; } .nums { grid-template-columns: 1.1fr 1fr; gap: 6px; } .last { min-height: 32px; font-size: 13px; padding: 0 6px; gap: 6px; } .cap { font-size: 13px; } .chip { min-height: 40px; font-size: 24px; } .pstat { font-size: 20px; }
   .go-main { font-size: 60px; } .go.long .go-main { font-size: 36px; } .go-sub { font-size: 17px; } .askbox { font-size: 15px; padding: 10px; }
-  .top, .calib-info { grid-column: 2; grid-row: 1; flex-direction: column; align-items: flex-start; gap: 6px; padding: 8px 12px; }
+  body.page { display: flex; } .page .cards { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); } .page .panel > * { max-width: 780px; }
+  .pad { gap: 5px; padding: 12px 8px 12px 14px; } .pad .btn { font-size: 34px; } .pad .wide, .pad .miss { font-size: 24px; }
+  body:not(.page) .top, .calib-info { grid-column: 2; grid-row: 1; flex-direction: column; align-items: flex-start; gap: 6px; padding: 8px 12px; }
   .controls, #ctlLive { grid-column: 2; grid-row: 2; grid-template-columns: 1fr; align-content: start; gap: 8px; padding: 4px 12px; }
   #ctlPlay { grid-template-columns: repeat(3, 1fr); gap: 6px; padding: 4px 12px; } #ctlPlay .btn { font-size: 15px; } #ctlPlay #btnNext { grid-column: 1 / -1; grid-row: 1; min-height: 60px; font-size: 26px; }
-  .score { font-size: 14px; } .score.tiles { grid-auto-flow: row; grid-template-columns: 1fr 1fr; gap: 4px; } .tile span { font-size: 12px; } .tile b { font-size: 22px; }
+  .score { font-size: 14px; } .score.tiles { gap: 4px; } .score.tiles.many .tile { padding: 1px 2px; } .score.tiles.many .tile span { max-width: 100%; font-size: 11px; } .score.tiles.many b { font-size: 20px; }
+  body:has(#playInfo:not([hidden])) .foot { display: none; } .tile span { font-size: 12px; } .tile b { font-size: 22px; }
   .stick { position: static; } .hitmap canvas { max-width: 330px; }
   .go-who { font-size: 24px; } .go.xlong .go-main { font-size: 24px; }
   .foot { grid-column: 2; grid-row: 3; padding: 0 12px; }
@@ -166,15 +182,19 @@ body { display: flex; flex-direction: column; height: 100dvh; overflow: hidden;
 
 /* iPad: alles grösser */
 @media (min-width: 700px) and (min-height: 700px) {
-  .sum { font-size: 170px; } .sum.small { font-size: 116px; } .cap { font-size: 26px; } .chip { min-height: 84px; font-size: 56px; border-radius: 16px; }
+  .sum { font-size: 170px; } .sum.small { font-size: 104px; } .avg { font-size: 38px; } .last { min-height: 52px; font-size: 24px; } .pad .btn { font-size: 56px; } .pad .wide, .pad .miss { font-size: 38px; } .cap { font-size: 26px; } .chip { min-height: 84px; font-size: 56px; border-radius: 16px; }
   .score { font-size: 24px; } .tile { padding: 6px 16px; } .tile span { font-size: 26px; } .tile b { font-size: 48px; }
   .go-main { font-size: 110px; } .go.long .go-main { font-size: 72px; } .go.xlong .go-main { font-size: 46px; } .go-sub { font-size: 28px; } .go-who { font-size: 40px; }
 }
 @media (orientation: landscape) and (min-width: 900px) and (min-height: 561px) {
   body:has(#playInfo:not([hidden])) { display: grid; grid-template-columns: minmax(0, 1fr) 400px; grid-template-rows: auto minmax(0, 1fr) auto; }
   body:has(#playInfo:not([hidden])) .stage { grid-column: 1; grid-row: 1 / 4; }
-  .play { grid-column: 2; grid-row: 1; padding-top: 24px; gap: 12px; } .sum { font-size: 130px; } .sum.small { font-size: 84px; } .cap { font-size: 22px; } .chip { font-size: 46px; }
+  .play { grid-column: 2; grid-row: 1; padding-top: 24px; gap: 12px; } .sum { font-size: 130px; } .sum.small { font-size: 84px; } .avg { font-size: 24px; } .cap { font-size: 22px; } .chip { font-size: 46px; }
   .score.tiles { grid-auto-flow: row; } .score.tiles.many .tile { flex-direction: row; }
   #ctlPlay { grid-column: 2; grid-row: 2; align-content: end; grid-template-columns: repeat(3, 1fr); } #ctlPlay #btnNext { grid-column: 1 / -1; grid-row: 1; min-height: 110px; font-size: 44px; }
   .foot { grid-column: 2; grid-row: 3; }
 }
+
+@media (max-width: 440px) { #ctlPlay .btn { font-size: 17px; } #ctlPlay #btnNext { font-size: 25px; } }
+/* Kleine iPhones hoch: beim Eintippen Platz für die Tasten */
+@media (orientation: portrait) and (max-height: 760px) { .typing .score { display: none; } .typing .sum { font-size: 72px; } .typing .sum.small { font-size: 46px; } .typing .chip { min-height: 42px; font-size: 28px; } .typing #ctlPlay .btn { min-height: 54px; } }

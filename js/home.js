@@ -62,13 +62,20 @@ const Home = (() => {
     if (S.source !== 'camera') kids.push(el('button', 'btn primary', 'Kamera starten', () => startCamera(false)));
     // Ans Backup erinnern: 10 Spiele seit dem letzten Mal
     if (fresh() >= 10) kids.push(el('button', 'btn', `Backup machen (${fresh()} neue Spiele)`, () => History.open('data')));
-    kids.push(box('cards', card('Verlauf', 'Fortschritt und Übungsplan', () => History.open('history')), ...Object.keys(subs).map(m => card(Modes.LIST[m].name, last[m] ? 'Zuletzt: ' + last[m] : subs[m], () => open(m))),
-      card('Frei werfen', 'Nur zählen', () => startPlay(null)),
-      card('Ton', Sound.opt.tone || Sound.opt.call ? 'Töne und Ansagen' : 'Ausgeschaltet', () => { S.view = 'sound'; show(); }),
-      card('Daten', 'Backup und Fotos', () => History.open('data')),
-      card('Kamera', 'Bild und Raster ansehen', () => { S.view = 'live'; render(); })));
+    kids.push(box('cards', ...Object.keys(subs).map(m => card(Modes.LIST[m].name, last[m] ? 'Zuletzt: ' + last[m] : subs[m], () => open(m))),
+      card('Frei werfen', 'Nur zählen', () => startPlay(null))));
     return kids;
   }
+  // Alles, was kein Spiel ist
+  function menu() {
+    const row = (name, sub, go) => { const b = el('button', 'mrow', null, go); b.append(box('', el('b', '', name), el('span', '', sub)), el('i', '', '›')); return b; };
+    return [el('h2', '', 'Menü'), box('mlist',
+      row('Verlauf', 'Fortschritt und Übungsplan', () => History.open('history')),
+      row('Ton und Ansagen', Sound.opt.tone || Sound.opt.call ? 'Klack, Caller, Lautstärke' : 'Ausgeschaltet', () => { S.view = 'sound'; show(); }),
+      row('Kamera', 'Bild und Raster ansehen', () => { S.view = 'live'; render(); }),
+      row('Daten und Backup', fresh() ? `${fresh()} ${fresh() === 1 ? 'Spiel' : 'Spiele'} seit dem letzten Backup` : 'Backup, Einlesen, Fotos', () => History.open('data')))];
+  }
+  $('btnMenu').onclick = () => { S.view = S.view === 'menu' ? 'home' : 'menu'; show(); };
   const title = g => g.mode === 'x01' ? [...new Set(g.players.map(p => p.start))].join('/') : Modes.LIST[g.mode].name;
 
   function setup() {
@@ -123,7 +130,7 @@ const Home = (() => {
     return [line('Ton pro Dart', 'tone'), line('Punkte ansagen', 'call'), o.call ? line('Rest beim 501', 'rest') : null, o.call ? line('Sprache', 'lang', [['de', 'Deutsch'], ['en', 'Englisch']]) : null,
       o.tone || o.call ? line('Lautstärke', 'vol', [[0.3, 'Leise'], [0.8, 'Mittel'], [1, 'Laut']]) : null];
   }
-  const sound = () => [el('h2', '', 'Ton und Ansagen'), el('p', 'about', 'Klack = Dart gezählt. Zwei steigende Töne = unsicher, schau kurz nach.'), ...soundRows(), el('button', 'btn', 'Probehören', Sound.test),
+  const sound = () => [el('h2', '', 'Ton und Ansagen'), el('p', 'about', 'Klack = Dart gezählt. Zwei steigende Töne = unsicher, schau kurz nach.'), ...soundRows(), box('row2', el('button', 'btn', 'Probehören', Sound.test), el('button', 'btn', 'Waschmaschine', () => { Sound.unlock(); Sound.play('wasch'); })),
     el('p', 'about small', 'Hörst du nichts? Lautstärke am Handy aufdrehen und den Stummschalter an der Seite prüfen.'), el('button', 'btn primary', 'Fertig', () => { S.view = 'home'; show(); })];
 
   function nameRow(p) {
@@ -221,9 +228,11 @@ const Home = (() => {
     if (key !== shown) {
       shown = key; p.hidden = !want;
       const top = p.scrollTop;
-      p.replaceChildren(...(want ? { home, setup, sound, result, history: () => History.history(), data: () => History.data() }[want]().filter(Boolean) : []));
+      p.replaceChildren(...(want ? { home, menu, setup, sound, result, history: () => History.history(), data: () => History.data() }[want]().filter(Boolean) : []));
       p.scrollTop = p.dataset.page === want ? top : 0; p.dataset.page = want;
     }
+    document.body.classList.toggle('page', !!want);
+    $('btnMenu').hidden = want !== 'home' && want !== 'menu'; $('btnMenu').textContent = want === 'menu' ? '✕ Schliessen' : '☰ Menü';
     if (want === 'setup') $('setupCam').textContent = S.source === 'camera' ? (activeCalib() ? '' : 'Die Kamera sucht die Scheibe noch. Stell das Handy so auf, dass sie ganz im Bild ist.') : 'Mit «Los» startet die Kamera.';
     return want;
   }

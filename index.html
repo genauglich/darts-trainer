@@ -19,6 +19,7 @@
 <header class="top" id="top">
   <h1 class="brand">Darts-Trainer</h1>
   <div class="pill" id="status" role="status"><span class="dot"></span><span id="statusText">Kamera aus</span></div>
+  <button class="btn menu" id="btnMenu" hidden>☰ Menü</button>
 </header>
 
 <header class="calib-info" id="calibInfo" hidden>
@@ -33,8 +34,9 @@
 <header class="play" id="playInfo" hidden>
   <div class="nums">
     <div class="num"><div class="cap" id="sumCap"></div><div class="sum" id="sum" role="status">0</div></div>
-    <div class="num turn"><div class="cap" id="turnCap"></div><div class="sum small" id="turnSum">–</div></div>
+    <div class="num turn"><div class="cap" id="turnCap"></div><div class="sum small" id="turnSum">–</div><div class="avg" id="avg" hidden></div></div>
   </div>
+  <button class="last" id="lastTurn"><span id="lastText"></span><u id="lastEdit">Korrigieren</u></button>
   <div class="chips"><button class="chip"></button><button class="chip"></button><button class="chip"></button></div>
   <div class="score" id="score" hidden></div>
   <div class="pstat" id="playStat"></div>

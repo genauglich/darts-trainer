@@ -110,7 +110,7 @@ const Modes = (() => {
       show: st => {
         const me = st.pl[st.p];
         return { cap: 'Rest', big: st.rest, text: way(st), aim: st.pick || (way(st) ? nextAim(st.rest, 3 - st.n, st.dbl) : ''), goal: st.pick || LIST.x01.aim(st), name: st.pl.length > 1 ? me.name : '',
-          stat: `Schnitt ${avg(me.points, me.darts)} · ${me.darts} Darts`, tiles: st.pl.length > 1 ? st.pl.map((p, i) => ({ name: p.name, big: i === st.p ? st.rest : p.rest, legs: p.legs, on: i === st.p })) : null, need: st.need };
+          avg: avg(me.points, me.darts), stat: `${me.darts} Darts`, tiles: st.pl.length > 1 ? st.pl.map((p, i) => ({ name: p.name, big: i === st.p ? st.rest : p.rest, legs: p.legs, on: i === st.p })) : null, need: st.need };
       },
       result: st => {
         const solo = st.pl.length === 1, a = st.pl[0], me = st.pl.find(p => p.id === 'me');

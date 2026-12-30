@@ -1,5 +1,5 @@
 'use strict';
-const VERSION = '0.14.1';
+const VERSION = '0.15.0';
 const KEY = 'darts.calib';          // gespeicherte Kalibrierung
 const KEY_CAM = 'darts.camera';     // Kamera wurde schon einmal erlaubt
 const KEY_LENS = 'darts.lens';      // gewählte Kamera und Zoom: { id, label, zoom }
@@ -476,7 +476,7 @@ function render() {
   video.hidden = S.source !== 'camera'; photo.hidden = S.source !== 'photo';
   frontal.hidden = !S.front;
   $('startBox').hidden = on || PL.on;
-  $('top').hidden = S.editing || PL.on; $('foot').hidden = S.editing || (PL.on && PL.manual);
+  $('top').hidden = S.editing || PL.on; $('foot').hidden = S.editing || (PL.on && (PL.manual || PL.pad));
   $('playInfo').hidden = $('ctlPlay').hidden = !PL.on;
   $('dock').hidden = $('frame').hidden = !PL.on;
   $('calibInfo').hidden = $('ctlCalib').hidden = !S.editing;
