@@ -1,7 +1,8 @@
 'use strict';
-const VERSION = '0.7.0';
+const VERSION = '0.8.0';
 const KEY = 'darts.calib';          // gespeicherte Kalibrierung
 const KEY_CAM = 'darts.camera';     // Kamera wurde schon einmal erlaubt
+const KEY_LENS = 'darts.lens';      // gewählte Kamera und Zoom: { id, label, zoom }
 const VIEW_MM = 205;                // Frontalansicht zeigt ±205 mm
 
 const $ = id => document.getElementById(id);
@@ -18,6 +19,11 @@ const S = {
   extra: [],          // gezogene Zusatzpunkte, Reihenfolge wie Board.EXTRA
   drag: null,         // { i, id, x, y }, i ab 4 = Zusatzpunkt
   auto: null,         // Ergebnis von «Automatisch ausrichten»: { ok, err }
+  lens: (() => { try { return JSON.parse(localStorage.getItem(KEY_LENS)) || {}; } catch { return {}; } })(),
+  cams: [],           // wählbare Kameras
+  hw: null,           // Zoom-Bereich der Kamera, falls sie selbst zoomen kann
+  dig: 1,             // sonst: Bildmitte vergrössern
+  hint: '',           // wohin das Handy muss, damit die Scheibe gut im Bild ist
   grid: true,
   front: false,
   view: 'home',       // home | setup | live
@@ -30,7 +36,12 @@ function load() {
 
 /* ---------- Bildquelle ---------- */
 const media = () => S.source === 'photo' ? photo : video;
-const size = () => S.source === 'photo' ? [photo.naturalWidth, photo.naturalHeight] : [video.videoWidth, video.videoHeight];
+const size = () => S.source === 'photo' ? [photo.naturalWidth, photo.naturalHeight] : [Math.round(video.videoWidth / S.dig), Math.round(video.videoHeight / S.dig)];
+// Ausschnitt des (gezoomten) Bildes zeichnen, x/y/w/h in Bildpunkten wie size()
+function drawMedia(c, x, y, w, h, dx, dy, dw, dh) {
+  const [W, H] = size(), ox = S.source === 'camera' ? (video.videoWidth - W) / 2 : 0, oy = S.source === 'camera' ? (video.videoHeight - H) / 2 : 0;
+  c.drawImage(media(), x + ox, y + oy, w, h, dx, dy, dw, dh);
+}
 
 // Rechteck, in dem das Bild auf der Bühne liegt (object-fit: contain)
 function rect() {
@@ -48,10 +59,9 @@ async function startCamera(auto) {
   try {
     if (!navigator.mediaDevices) throw new Error('nocam');
     stopCamera();
-    S.stream = await navigator.mediaDevices.getUserMedia({
-      audio: false,
-      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
-    });
+    const big = (S.lens.zoom || 1) > 1.3 ? { width: { ideal: 3840 }, height: { ideal: 2160 } } : { width: { ideal: 1920 }, height: { ideal: 1080 } };
+    const ask = v => navigator.mediaDevices.getUserMedia({ audio: false, video: { ...v, ...big } });
+    S.stream = await (S.lens.id ? ask({ deviceId: { exact: S.lens.id } }).catch(e => { if (e.name === 'NotAllowedError') throw e; return ask({ facingMode: { ideal: 'environment' } }); }) : ask({ facingMode: { ideal: 'environment' } }));
     const mine = S.stream;
     mine.getVideoTracks()[0].addEventListener('ended', () => { // iPhone hat die Kamera beendet: gleich wieder starten
       if (S.source !== 'camera' || S.stream !== mine) return;
@@ -61,6 +71,7 @@ async function startCamera(auto) {
     video.srcObject = S.stream;
     S.source = 'camera';
     localStorage.setItem(KEY_CAM, '1');
+    await listCams(); await applyZoom();
     render();
     await video.play().catch(() => {});
     keepAwake();
@@ -76,6 +87,76 @@ async function startCamera(auto) {
   $('btnCamera').disabled = false; S.starting = false;
   render();
 }
+
+/* ---------- Kamerawahl und Zoom ---------- */
+const saveLens = () => localStorage.setItem(KEY_LENS, JSON.stringify(S.lens));
+async function listCams() {
+  try {
+    const all = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput' && d.deviceId), back = all.filter(d => !/front|vorder|vorn|facetime|selfie/i.test(d.label));
+    S.cams = (back.length ? back : all).map((d, i) => ({ id: d.deviceId, label: d.label || `Kamera ${i + 1}` }));
+  } catch { S.cams = []; }
+  const t = S.stream && S.stream.getVideoTracks()[0], now = t && t.getSettings ? t.getSettings().deviceId : '';
+  // Kennungen können sich ändern: dann über den Namen wiederfinden
+  const same = S.lens.label && !S.cams.some(c => c.id === S.lens.id) && S.cams.find(c => c.label === S.lens.label);
+  if (same && same.id !== now) { S.lens.id = same.id; saveLens(); }
+  $('lens').replaceChildren(...S.cams.map(c => { const o = document.createElement('option'); o.value = c.id; o.textContent = c.label; o.selected = c.id === now; return o; }));
+}
+async function pickLens(id) {
+  const c = S.cams.find(x => x.id === id); if (!c) return;
+  S.lens = { id, label: c.label, zoom: 1 }; saveLens();
+  S.calib = null; localStorage.removeItem(KEY); live.next = 0; live.miss = 0;
+  await startCamera(false);
+}
+const zoomMax = () => S.hw ? Math.min(10, S.hw.max / S.hw.min) : 5;
+// Kann die Kamera selbst zoomen, macht sie es (schärfer). Sonst wird die Bildmitte vergrössert.
+async function applyZoom() {
+  const t = S.stream && S.stream.getVideoTracks()[0]; if (!t) return;
+  let z = Math.max(1, S.lens.zoom || 1); S.hw = null;
+  try { const c = t.getCapabilities && t.getCapabilities().zoom; if (c && c.max > c.min * 1.5) S.hw = { min: Math.max(1, c.min), max: c.max }; } catch { /* kennt der Browser nicht */ }
+  z = Math.min(z, zoomMax());
+  if (S.hw) { try { await t.applyConstraints({ advanced: [{ zoom: S.hw.min * z }] }); S.dig = 1; } catch { S.hw = null; S.dig = z; } } else S.dig = z;
+  if (!S.hw && z > 1.3 && video.videoWidth && Math.max(video.videoWidth, video.videoHeight) < 2500) { try { await t.applyConstraints({ width: { ideal: 3840 }, height: { ideal: 2160 } }); } catch { /* bleibt bei Full HD */ } }
+  video.style.transform = S.dig > 1 ? `scale(${S.dig})` : '';
+  S.lens.zoom = z; $('zoom').max = zoomMax(); $('zoom').value = z; $('zoomText').textContent = z.toFixed(1).replace('.', ',') + '×';
+}
+async function setZoom(z) {
+  const old = S.lens.zoom || 1; S.lens.zoom = Math.min(zoomMax(), Math.max(1, z));
+  await applyZoom(); saveLens();
+  const k = S.lens.zoom / old; if (S.calib && k !== 1) { // Raster wandert mit dem Zoom mit, die Feinausrichtung kommt von selbst
+    const f = p => p && [(p[0] - 0.5) * k + 0.5, (p[1] - 0.5) * k + 0.5];
+    S.calib = { ...S.calib, pts: S.calib.pts.map(f), extra: (S.calib.extra || []).map(f) }; localStorage.setItem(KEY, JSON.stringify(S.calib));
+  }
+  live.next = Date.now() + 300; render();
+}
+// So weit zoomen, dass die Scheibe das Bild gut füllt
+function fitZoom() {
+  const c = activeCalib(); if (!c) return setZoom(1);
+  const b = extent(boardToImage(c), 225), far = Math.max(0.5 - b[0], b[2] - 0.5, 0.5 - b[1], b[3] - 0.5);
+  setZoom((S.lens.zoom || 1) * 0.47 / far);
+}
+// Rechteck um den Kreis mit Radius r: [links, oben, rechts, unten]
+function extent(H, r) {
+  const p = Array.from({ length: 24 }, (_, k) => Board.apply(H, ...Board.polar(r, k * 15))), xs = p.map(q => q[0]), ys = p.map(q => q[1]);
+  return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+}
+// Was muss man am Handy ändern? H = gefundene Lage in Bildpunkten, sonst wird anhand der Farben geschätzt
+function placing(img, H) {
+  const g = H || Align.guesses(img)[0]; if (!g) return 'Keine Scheibe im Bild. Handy auf die Scheibe richten';
+  const [x0, y0, x1, y1] = extent(g, 185), side = [];
+  if (x0 < 0 && x1 > img.w || y0 < 0 && y1 > img.h) return (S.lens.zoom || 1) > 1 ? 'Zu nah: weniger Zoom' : 'Zu nah: Handy weiter weg';
+  if (y0 < 0) side.push('oben'); if (y1 > img.h) side.push('unten'); if (x0 < 0) side.push('links'); if (x1 > img.w) side.push('rechts');
+  if (!H && !side.length) { // angeschnittene Scheibe: die Farben liegen am Bildrand
+    const x = (x0 + x1) / 2 / img.w, y = (y0 + y1) / 2 / img.h;
+    if (y < 0.28) side.push('oben'); if (y > 0.72) side.push('unten'); if (x < 0.3) side.push('links'); if (x > 0.7) side.push('rechts');
+  }
+  if (side.length) return `Handy nach ${side.join(' und ')} drehen`;
+  if (Math.min(x1 - x0, y1 - y0) < 0.42 * Math.min(img.w, img.h)) return 'Scheibe ist klein: «Zoom anpassen» tippen';
+  return H ? '' : 'Nicht klar zu sehen. Verdeckt, unscharf oder zu dunkel?';
+}
+$('lens').onchange = e => pickLens(e.target.value);
+$('zoom').oninput = e => { $('zoomText').textContent = (+e.target.value).toFixed(1).replace('.', ',') + '×'; if (!S.hw) video.style.transform = `scale(${e.target.value})`; };
+$('zoom').onchange = e => setZoom(+e.target.value);
+$('btnFit').onclick = fitZoom;
 
 function stopCamera() {
   if (S.stream) S.stream.getTracks().forEach(t => t.stop());
@@ -113,7 +194,7 @@ const grabCv = document.createElement('canvas'), grabCx = grabCv.getContext('2d'
 function grabFrame(max = 1920) {
   const [w, h] = size(), k = Math.min(1, max / Math.max(w, h)), W = Math.round(w * k), Hh = Math.round(h * k);
   if (grabCv.width !== W || grabCv.height !== Hh) { grabCv.width = W; grabCv.height = Hh; }
-  grabCx.drawImage(media(), 0, 0, W, Hh);
+  drawMedia(grabCx, 0, 0, w, h, 0, 0, W, Hh);
   return { data: grabCx.getImageData(0, 0, W, Hh).data, w: W, h: Hh };
 }
 
@@ -165,14 +246,15 @@ function adopt(H, img) {
 // Laufend: Scheibe im Live-Bild suchen und das Raster nachziehen, ohne dass man etwas tippt
 const live = { next: 0, miss: 0 };
 setInterval(() => {
-  if (S.source !== 'camera' || S.editing || (PL.on && !PL.manual) || document.hidden || video.readyState < 2 || !size()[0] || Date.now() < live.next) return;
+  if (S.source !== 'camera' || S.editing || (PL.on && !PL.manual && !PL.gone) || document.hidden || video.readyState < 2 || !size()[0] || Date.now() < live.next) return;
   const img = grabFrame(1280), c = activeCalib();
   let r = c ? Align.refine(img, pixelH(c, img.w, img.h)) : { ok: false };
   if (!r.ok) r = Align.find(img);
   const before = live.miss, moved = r.ok && adopt(r.H, img);
-  live.miss = r.ok ? 0 : live.miss + 1;
-  live.next = Date.now() + (moved ? 500 : r.ok ? 2500 : Math.min(4000, 1000 + live.miss * 400));
-  if (moved || before !== live.miss) render();
+  live.miss = r.ok ? 0 : live.miss + 1; PL.found = r.ok;
+  const hint = S.hint; S.hint = placing(img, r.ok ? r.H : null);
+  live.next = Date.now() + (moved ? 500 : r.ok ? 2500 : PL.on ? 500 : Math.min(4000, 1000 + live.miss * 400));
+  if (moved || before !== live.miss || hint !== S.hint) render();
 }, 250);
 
 // Beim Kalibrieren von Hand: Mit 4 gesetzten Punkten nur verfeinern, sonst die Scheibe im Bild suchen.
@@ -279,7 +361,7 @@ function frontRect() {
 function draw() {
   fit(overlay);
   if (PL.on && !searching()) return drawPlay();
-  const r = rect(); if (!r) return;
+  const r = rect(); if (!r || (PL.on && S.source !== 'camera')) return;
   const toScreen = H => (x, y) => { const p = Board.apply(H, x, y); return [r.x + p[0] * r.w, r.y + p[1] * r.h]; };
   const c = activeCalib();
   let map = null;
@@ -337,7 +419,7 @@ function drawLoupe(r, p, map) {
   ctx.save();
   ctx.beginPath(); ctx.arc(cx, cy, rad, 0, 7); ctx.fillStyle = '#070a12'; ctx.fill(); ctx.clip();
   ctx.translate(cx, cy); ctx.scale(zoom, zoom); ctx.translate(-px, -py);
-  try { ctx.drawImage(media(), 0, 0, w, h, r.x, r.y, r.w, r.h); } catch { /* Bild noch nicht bereit */ }
+  try { drawMedia(ctx, 0, 0, w, h, r.x, r.y, r.w, r.h); } catch { /* Bild noch nicht bereit */ }
   if (map) Board.drawGrid(ctx, map, { width: 0.35, font: 0, fill: 'transparent' });
   ctx.restore();
   ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5;
@@ -355,7 +437,7 @@ function drawFrontal() {
   const c = activeCalib(), [w, h] = size(); if (!c || !w) return;
   const k = Math.min(1, 1280 / Math.max(w, h)), W = Math.round(w * k), Hh = Math.round(h * k);
   if (grab.width !== W || grab.height !== Hh) { grab.width = W; grab.height = Hh; }
-  grabCtx.drawImage(media(), 0, 0, W, Hh);
+  drawMedia(grabCtx, 0, 0, w, h, 0, 0, W, Hh);
   const src = new Uint32Array(grabCtx.getImageData(0, 0, W, Hh).data.buffer), out = new Uint32Array(flatImg.data.buffer);
   const H = boardToImage(c), step = 2 * VIEW_MM / 480;
   for (let j = 0, o = 0; j < 480; j++) {
@@ -404,6 +486,8 @@ function render() {
   $('btnPlay').classList.toggle('primary', !on || !!c); $('btnCalib').classList.toggle('primary', !c);
   $('btnPhoto').hidden = !!page || (PL.on && PL.manual);
   stage.classList.toggle('touch', S.editing || PL.on);
+  $('camBar').hidden = S.source !== 'camera' || S.editing || !!page || (PL.on && !searching());
+  $('lens').hidden = S.cams.length < 2;
   if (S.editing || !S.tap) $('field').hidden = true;
 
   const lost = c && !c.manual && live.miss > 2 && S.source === 'camera';
@@ -429,6 +513,8 @@ function render() {
     drawMini(n);
   } else if (lost) {
     note = 'Ich sehe die Scheibe gerade nicht richtig. Sobald sie frei im Bild ist, richte ich das Raster neu aus.';
+  } else if (S.source === 'camera' && c && S.hint && !S.front) {
+    note = S.hint + '.';
   } else if (S.source === 'camera' && !c && size()[0]) {
     note = live.miss > 3 ? 'Ich finde die Scheibe nicht. Ist sie ganz im Bild und die 20 oben? Sonst «Kalibrieren» und 4 Punkte antippen.'
       : 'Ich suche die Scheibe. Richte das Handy so aus, dass sie ganz im Bild ist.';
@@ -442,7 +528,8 @@ function render() {
 }
 
 new ResizeObserver(() => { if (PL.on) return renderPlay(); draw(); if (S.front) drawFrontal(); }).observe(stage);
-for (const t of ['loadedmetadata', 'resize']) video.addEventListener(t, render);$('version').textContent = 'Version ' + VERSION;
+for (const t of ['loadedmetadata', 'resize']) video.addEventListener(t, render);
+$('version').textContent = 'Version ' + VERSION;
 window.addEventListener('load', () => { initPlay(); render(); if (localStorage.getItem(KEY_CAM)) startCamera(true); });
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');

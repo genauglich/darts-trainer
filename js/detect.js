@@ -20,9 +20,18 @@ const Detect = (() => {
     return out;
   }
 
+  // Brennweite in Bildpunkten, aus der Perspektive der Scheibe berechnet (Zoom und Tele ändern sie)
+  function focal(H, w, h) {
+    const L = Math.max(w, h), c = i => [H[i] - w / 2 * H[6 + i], H[3 + i] - h / 2 * H[6 + i], H[6 + i] * L], a = c(0), b = c(1);
+    const p = a[0] * b[0] + a[1] * b[1], q = a[0] ** 2 + a[1] ** 2 - b[0] ** 2 - b[1] ** 2, u = -(p * a[2] * b[2] * 4 + q * (a[2] ** 2 - b[2] ** 2)) / (4 * p * p + q * q);
+    const flat = Math.sqrt((4 * p * p + q * q)) / (a[0] ** 2 + a[1] ** 2 + b[0] ** 2 + b[1] ** 2);   // fast frontal: nicht bestimmbar
+    const f = u > 0 && flat > 0.06 ? 1 / Math.sqrt(u) : 0.8;
+    return Math.min(12, Math.max(0.45, f)) * L;
+  }
+
   // Fusspunkt der Kamera auf der Scheibenebene (mm). Darts zeigen im frontalen Bild von ihm weg.
   function cameraFoot(H, w, h) {
-    const f = 0.8 * Math.max(w, h), cx = w / 2, cy = h / 2;
+    const f = focal(H, w, h), cx = w / 2, cy = h / 2;
     const col = i => [(H[i] - cx * H[6 + i]) / f, (H[3 + i] - cy * H[6 + i]) / f, H[6 + i]];
     const a = col(0), b = col(1), t = col(2), dot = (p, q) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
     const l = 2 / (Math.hypot(...a) + Math.hypot(...b));
@@ -230,5 +239,5 @@ const Detect = (() => {
     return options(b, 1.5, 2.5).length > 1 ? options(b, 2.5, 7).slice(0, 4) : null;
   }
 
-  return { N, MM, HALF, flatten, cameraFoot, difference, changed, left, maskAll, find, options, doubt };
+  return { N, MM, HALF, focal, flatten, cameraFoot, difference, changed, left, maskAll, find, options, doubt };
 })();

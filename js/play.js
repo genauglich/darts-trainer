@@ -22,13 +22,13 @@ function saveGame() {
   if (short) Home.last[g.mode] = short;
 }
 // Kamera bereit (cam) oder von Hand eintippen
-const searching = () => PL.on && !PL.pad && (PL.manual || (PL.state === 'start' && PL.lost > 0));   // Live-Bild zeigen, bis die Scheibe gefunden ist
+const searching = () => PL.on && !PL.pad && (PL.manual || PL.gone);   // Live-Bild zeigen, bis die Scheibe gefunden ist
 function switchCam(cam) {
   PL.manual = !cam;
   if (cam && PL.empty && PL.visible && PL.turn && !PL.turn.closed) PL.resync = true;   // Es stecken noch Darts: Bild der leeren Scheibe behalten
   else if (cam) Object.assign(PL, { empty: null, ref: null, visible: 0 });
   if (!PL.visible) PL.masks = [];
-  Object.assign(PL, { blocked: 0, quiet: 0, since: 0, last: null, still: null, noise: [], lost: 0 });
+  Object.assign(PL, { blocked: 0, quiet: 0, since: 0, last: null, still: null, noise: [], gone: false, miss: 0, stir: 0, fail: 0 });
   const full = !!PL.turn && !PL.turn.closed && turnFull();
   PL.wait = cam && !!PL.empty && full;
   PL.state = cam && !PL.empty ? 'start' : full ? 'pull' : 'ready';
@@ -61,7 +61,7 @@ function motion() {
   let x0 = 1, y0 = 1, x1 = 0, y1 = 0;
   for (let d = 0; d < 360; d += 30) { const [x, y] = Board.apply(H, ...Board.polar(230, d)); x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
   x0 = Math.max(0, x0); y0 = Math.max(0, y0); x1 = Math.min(1, x1); y1 = Math.min(1, y1);
-  tinyCtx.drawImage(video, x0 * w, y0 * h, (x1 - x0) * w, (y1 - y0) * h, 0, 0, 96, 96);
+  drawMedia(tinyCtx, x0 * w, y0 * h, (x1 - x0) * w, (y1 - y0) * h, 0, 0, 96, 96);
   const p = tinyCtx.getImageData(0, 0, 96, 96).data, g = new Uint8Array(96 * 96);
   for (let i = 0; i < g.length; i++) g[i] = (p[i * 4] + 2 * p[i * 4 + 1] + p[i * 4 + 2]) >> 2;
   const diff = o => { let n = 0; if (o) for (let i = 0; i < g.length; i++) if (Math.abs(g[i] - o[i]) > 16) n++; return n / g.length; };
@@ -72,18 +72,35 @@ function motion() {
 
 setInterval(() => {
   if (!PL.on || PL.manual || PL.paused || PL.drag || document.hidden || S.source !== 'camera' || video.readyState < 2 || !activeCalib()) return;
-  const now = Date.now(), [m, slow] = motion();
+  const now = Date.now(), [m, slow] = motion(), empty = PL.state === 'start';
   // Rauscht das Bild (warmes Handy, wenig Licht), gilt das ruhigste der letzten 3 Sekunden als Mass
   PL.noise.push(m); if (PL.noise.length > 25) PL.noise.shift();
   const limit = Math.max(0.002, PL.noise.length > 20 ? Math.min(0.012, 1.6 * Math.min(...PL.noise)) : 0);
   if (m > limit || slow > 3 * limit) {
     PL.quiet = 0;
+    if (PL.gone) return;
     if (PL.state === 'ready') setState('motion');
+    // Lange unruhig: steht das Handy noch richtig? (beim Darts ziehen steht man davor, dort nicht)
+    PL.stir = PL.stir || now;
+    if (PL.state !== 'pull' && now - PL.stir > (empty ? 1500 : 4000)) {
+      const img = grabFrame(1280); PL.stir = now - (empty ? 500 : 2500);
+      if (Align.refine(img, pixelH(activeCalib(), img.w, img.h)).ok) PL.fail = 0; else if (++PL.fail > 1 || empty) lose();
+    }
     return;
   }
-  PL.quiet++;
+  PL.quiet++; PL.stir = PL.fail = 0;
+  if (PL.gone) { if (PL.found && PL.quiet > QUIET) refound(); return; }
   if (PL.quiet === QUIET || (PL.quiet > QUIET && now - PL.since > (PL.state === 'pull' ? 1200 : 3000))) { PL.since = now; PL.still = PL.last; analyse(); }
 }, TICK);
+
+// Scheibe verloren: Live-Bild mit Ausrichtungshilfe zeigen, bis sie wieder da ist
+function lose() { Object.assign(PL, { gone: true, goneAt: Date.now(), found: false, quiet: 0, sel: null }); live.next = 0; live.miss = 0; S.hint = ''; render(); }
+function refound() {
+  Object.assign(PL, { gone: false, miss: 0, blocked: 0, quiet: 0, since: 0, last: null, still: null, fixH: null });
+  if (PL.visible && PL.empty) { PL.resync = true; PL.state = PL.wait ? 'pull' : 'ready'; }   // Darts stecken noch, die leere Scheibe ist gemerkt
+  else { PL.old = PL.empty || PL.old; PL.empty = null; PL.state = 'start'; }
+  render();
+}
 
 function setState(s) { if (PL.state !== s) { PL.state = s; renderPlay(); } }
 
@@ -119,15 +136,20 @@ function analyse() {
   if (!at.ok && !PL.empty) {
     const f = Align.find(img);
     if (f.ok) { adopt(f.H, img); at = steady(img); }
-    else if (!activeCalib().manual && !PL.anyway) { PL.lost++; return renderPlay(); }   // noch nicht auf dem Stativ: warten
+    else if (!activeCalib().manual && !PL.anyway) return lose();   // noch nicht auf dem Stativ
   }
   const { H, cur } = at;
   PL.foot = Detect.cameraFoot(H, w, h);
   if (!PL.empty) {
-    boardEmpty(cur); PL.lost = 0;
+    boardEmpty(cur);
     PL.frames = [frame('leer')];
     return setState('ready');
   }
+
+  // Lage nicht mehr messbar und das Bild ganz anders: Handy verschoben oder Scheibe verdeckt
+  if (at.ok || Detect.changed(PL.ref, cur) < 0.12) PL.miss = 0;
+  else if (!PL.miss) PL.miss = Date.now();
+  else if (Date.now() - PL.miss > 2000) { if (followMove(img)) { PL.miss = 0; return; } return lose(); }
 
   // Stecken noch Darts? Geprüft wird nur dort, wo sie steckten. Sonst ist die Aufnahme fertig.
   if (PL.visible && PL.masks.length) {
@@ -139,8 +161,8 @@ function analyse() {
   }
   if (PL.resync) { // Dart von Hand eingetragen: aktuelles Bild als neuen Stand nehmen
     PL.resync = false; PL.ref = cur;
-    const m = Detect.maskAll(Detect.difference(PL.empty, cur));
-    PL.masks = m.o.length ? [m] : []; PL.visible = m.o.length ? Math.max(1, PL.visible) : 0;
+    const m = Detect.maskAll(Detect.difference(PL.empty, cur)), some = m.o.length * Detect.MM ** 2 > 300;
+    PL.masks = some ? [m] : []; PL.visible = some ? Math.max(1, PL.visible) : 0;
   }
   const open = PL.turn && !PL.turn.closed;
   if (PL.wait || (open && turnFull())) {
@@ -229,7 +251,7 @@ const snap = document.createElement('canvas');
 function shot(max, q) {
   const [w, h] = size(), k = Math.min(1, max / Math.max(w, h));
   snap.width = Math.round(w * k); snap.height = Math.round(h * k);
-  snap.getContext('2d').drawImage(video, 0, 0, snap.width, snap.height);
+  drawMedia(snap.getContext('2d'), 0, 0, w, h, 0, 0, snap.width, snap.height);
   return new Promise(ok => snap.toBlob(ok, 'image/jpeg', q));
 }
 function frame(name) { const f = { name, blob: null }; shot(1920, 0.88).then(b => { f.blob = b; }); return f; }
@@ -331,13 +353,13 @@ function initPlay() {
     else if (PL.game && PL.state === 'ready' && !PL.visible) { newTurn(); closeTurn(); }   // ganze Aufnahme daneben
     // Sofort weiter: Scheibe neu ansehen, egal was die Erkennung gerade meint
     PL.old = PL.empty || PL.old;
-    Object.assign(PL, { empty: null, visible: 0, wait: false, resync: false, blocked: 0, masks: [], quiet: 0, since: 0, lost: 0, state: 'start' });
+    Object.assign(PL, { empty: null, visible: 0, wait: false, resync: false, blocked: 0, masks: [], quiet: 0, since: 0, state: 'start' });
     renderPlay();
   };
   $('go').onclick = () => { if (!PL.manual && (PL.state === 'pull' || PL.state === 'blocked')) $('btnNext').onclick(); };
   $('btnEmpty').onclick = () => {
     if (S.source !== 'camera') return startCamera(false);
-    PL.anyway = true; PL.since = 0; renderPlay();
+    Object.assign(PL, { anyway: true, gone: false, since: 0, quiet: 0 }); render();
   };
   document.querySelectorAll('.chip').forEach((c, i) => { c.onclick = () => {
     const t = PL.turn;
@@ -371,8 +393,8 @@ function renderPlay() {
   const n = t && !t.closed ? darts.length : 0, note = v && t && v.info.length ? lastOf(v.info).note : '', over = !!t && !t.closed && turnFull();
   const aim = show ? show.text : '', who = show ? show.name || '' : '';
   const off = S.source !== 'camera', find = searching();
-  const [sig, main, sub] = find ? ['wait', off ? (S.starting ? 'Kamera startet' : 'Kamera ist aus') : 'Suche Scheibe', off ? (S.starting ? 'Falls das Handy fragt: «Erlauben»' : 'Starten und «Erlauben» wählen') : 'Handy so stellen, dass sie ganz im Bild ist'] : gameOver() && t.closed ? ['wait', 'Korrigieren', darts.some(d => d.ask) ? '' : 'Dart oben antippen, dann «Fertig»'] : {
-    start: ['wait', 'Moment', PL.lost ? 'Ich suche die Scheibe' : 'Scheibe leer lassen'], motion: ['wait', 'Warten', 'Es bewegt sich noch etwas'],
+  const [sig, main, sub] = find ? ['wait', off ? (S.starting ? 'Kamera startet' : 'Kamera ist aus') : PL.gone && PL.found ? 'Gefunden' : PL.empty || PL.old ? 'Scheibe verloren' : 'Suche Scheibe', off ? (S.starting ? 'Falls das Handy fragt: «Erlauben»' : 'Starten und «Erlauben» wählen') : S.hint || (PL.found ? 'Handy ruhig stehen lassen' : 'Handy so stellen, dass sie ganz im Bild ist')] : gameOver() && t.closed ? ['wait', 'Korrigieren', darts.some(d => d.ask) ? '' : 'Dart oben antippen, dann «Fertig»'] : {
+    start: ['wait', 'Moment', 'Scheibe leer lassen'], motion: ['wait', 'Warten', 'Es bewegt sich noch etwas'],
     ready: ['ready', aim || who || 'Wirf!', (aim || who ? 'Wirf! ' : '') + (n || v ? `Dart ${n + 1} von 3` : 'Neue Aufnahme')],
     blocked: ['blocked', 'Stopp', 'Scheibe verdeckt oder Handy verschoben. Frei? Hier tippen'], pull: PL.manual ? ['pull', note || `${total(t)} Punkte`, '«Weiter» oder nächsten Dart eintippen'] : ['pull', 'Darts ziehen', `${note || `${total(t)} Punkte`} · Tippen = weiter`],
   }[PL.state];
@@ -402,7 +424,7 @@ function renderPlay() {
       return b;
     }));
   }
-  const lost = !off && !PL.manual && PL.state === 'start' && PL.lost > 2, start = off && find && !S.starting;
+  const lost = !off && !PL.manual && PL.gone && PL.state === 'start' && Date.now() - PL.goneAt > 6000, start = off && find && !S.starting;
   $('btnEmpty').hidden = !lost && !start;
   $('btnEmpty').textContent = start ? 'Kamera starten' : 'Raster passt, trotzdem starten';
   $('btnBounce').textContent = PL.sel != null ? 'Löschen' : 'Abpraller';
