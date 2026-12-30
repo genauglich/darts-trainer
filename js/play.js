@@ -27,7 +27,8 @@ function switchCam(cam) {
   PL.manual = !cam;
   if (cam && PL.empty && PL.visible && PL.turn && !PL.turn.closed) PL.resync = true;   // Es stecken noch Darts: Bild der leeren Scheibe behalten
   else if (cam) Object.assign(PL, { empty: null, ref: null, visible: 0 });
-  Object.assign(PL, { blocked: 0, quiet: 0, since: 0, last: null, lost: 0 });
+  if (!PL.visible) PL.masks = [];
+  Object.assign(PL, { blocked: 0, quiet: 0, since: 0, last: null, still: null, noise: [], lost: 0 });
   const full = !!PL.turn && !PL.turn.closed && turnFull();
   PL.wait = cam && !!PL.empty && full;
   PL.state = cam && !PL.empty ? 'start' : full ? 'pull' : 'ready';
@@ -35,7 +36,7 @@ function switchCam(cam) {
 
 function startPlay(game) {
   Object.assign(PL, { on: true, game: game || null, paused: false, fix: false, pad: false, padOnce: false, mult: '', anyway: false, addOld: false, session: new Date().toISOString(), state: 'start', empty: null, ref: null, turn: null, sel: null, drag: null, last: null,
-    quiet: 0, since: 0, visible: 0, wait: false, resync: false, spread: 0, blocked: 0, frames: [], flash: '', points: 0, turns: 0, error: '' });
+    quiet: 0, since: 0, visible: 0, wait: false, resync: false, masks: [], old: null, fixH: null, pushed: 0, blocked: 0, frames: [], flash: '', points: 0, turns: 0, error: '' });
   if (game) PL.turn = lastOf(game.turns) || null;
   recount(); switchCam(S.source === 'camera' && !!activeCalib());
   S.front = false; S.tap = null; keepAwake(); live.next = 0;
@@ -63,61 +64,87 @@ function motion() {
   tinyCtx.drawImage(video, x0 * w, y0 * h, (x1 - x0) * w, (y1 - y0) * h, 0, 0, 96, 96);
   const p = tinyCtx.getImageData(0, 0, 96, 96).data, g = new Uint8Array(96 * 96);
   for (let i = 0; i < g.length; i++) g[i] = (p[i * 4] + 2 * p[i * 4 + 1] + p[i * 4 + 2]) >> 2;
-  let n = 0;
-  if (PL.last) for (let i = 0; i < g.length; i++) if (Math.abs(g[i] - PL.last[i]) > 16) n++;
-  PL.last = g;
-  return n / g.length;
+  const diff = o => { let n = 0; if (o) for (let i = 0; i < g.length; i++) if (Math.abs(g[i] - o[i]) > 16) n++; return n / g.length; };
+  const m = diff(PL.last), slow = PL.quiet ? diff(PL.still) : 0;   // slow: langsames Schwanken seit Beginn der Ruhe
+  PL.last = g; if (!PL.quiet) PL.still = g;
+  return [m, slow];
 }
 
 setInterval(() => {
   if (!PL.on || PL.manual || PL.paused || PL.drag || document.hidden || S.source !== 'camera' || video.readyState < 2 || !activeCalib()) return;
-  const now = Date.now();
-  if (motion() > 0.002) {
+  const now = Date.now(), [m, slow] = motion();
+  // Rauscht das Bild (warmes Handy, wenig Licht), gilt das ruhigste der letzten 3 Sekunden als Mass
+  PL.noise.push(m); if (PL.noise.length > 25) PL.noise.shift();
+  const limit = Math.max(0.002, PL.noise.length > 20 ? Math.min(0.012, 1.6 * Math.min(...PL.noise)) : 0);
+  if (m > limit || slow > 3 * limit) {
     PL.quiet = 0;
     if (PL.state === 'ready') setState('motion');
     return;
   }
   PL.quiet++;
-  if (PL.quiet === QUIET || (PL.quiet > QUIET && now - PL.since > 3000)) { PL.since = now; analyse(); }
+  if (PL.quiet === QUIET || (PL.quiet > QUIET && now - PL.since > (PL.state === 'pull' ? 1200 : 3000))) { PL.since = now; PL.still = PL.last; analyse(); }
 }, TICK);
 
 function setState(s) { if (PL.state !== s) { PL.state = s; renderPlay(); } }
 
+// Die Scheibe ist leer: dieses Bild gilt ab jetzt als Vergleich. Das vorherige bleibt als old,
+// damit ein übersehener Dart beim Ziehen nicht als neuer Wurf zählt.
+function boardEmpty(cur, pulled) {
+  if (!pulled) PL.old = PL.empty || PL.old; PL.empty = PL.ref = cur;
+  Object.assign(PL, { visible: 0, wait: false, blocked: 0, masks: [] });
+}
+
+// Bild ruhig stellen: Lage der Scheibe in jedem Bild neu messen, auch wenn Darts stecken.
+// Liefert die frontale Ansicht, in der die Scheibe immer am gleichen Ort liegt.
+function steady(img) {
+  const c = activeCalib(), H = pixelH(c, img.w, img.h), r = Align.refine(img, H);
+  if (!r.ok) return { ok: false, H, cur: Detect.flatten(img, H) };
+  // Von Hand gesetzte Raster behalten ihre kleine Abweichung (fixH) und wandern mit
+  if (c.manual && !PL.fixH) PL.fixH = shift(H, r.H) < 4 ? Board.mul(Board.invert(r.H), H) : null;
+  const keep = c.manual && PL.fixH, G = keep ? Board.mul(r.H, PL.fixH) : r.H, d = shift(H, G);
+  if (d < 0.6) return { ok: true, cover: r.cover, H, cur: Detect.flatten(img, H) };
+  const now = Detect.flatten(img, G);
+  if (PL.ref) { // nur übernehmen, wenn das Bild damit besser zum letzten passt
+    const was = Detect.flatten(img, H);
+    if (Detect.changed(PL.ref, was) < Detect.changed(PL.ref, now)) return { ok: true, cover: r.cover, H, cur: was };
+  }
+  saveCalib(ptsFromH(G, img.w, img.h), [], !!keep); PL.last = PL.still = null;
+  return { ok: true, cover: r.cover, H: G, cur: now };
+}
+
 function analyse() {
   if (gameOver() && PL.turn.closed) return;
   const img = grabFrame(), [w, h] = [img.w, img.h];
-  if (!PL.visible) { // Keine Darts in der Scheibe: Raster still nachziehen
-    const r = Align.refine(img, pixelH(activeCalib(), w, h));
-    if (r.ok) adopt(r.H, img);
-    else if (!PL.empty) {
-      const f = Align.find(img); if (f.ok) adopt(f.H, img);
-      else if (!activeCalib().manual && !PL.anyway) { PL.lost++; return renderPlay(); }   // noch nicht auf dem Stativ: warten
-    }
+  let at = steady(img);
+  if (!at.ok && !PL.empty) {
+    const f = Align.find(img);
+    if (f.ok) { adopt(f.H, img); at = steady(img); }
+    else if (!activeCalib().manual && !PL.anyway) { PL.lost++; return renderPlay(); }   // noch nicht auf dem Stativ: warten
   }
-  const H = pixelH(activeCalib(), w, h), cur = Detect.flatten(img, H);
+  const { H, cur } = at;
   PL.foot = Detect.cameraFoot(H, w, h);
   if (!PL.empty) {
-    PL.empty = PL.ref = cur; PL.visible = 0; PL.wait = false; PL.blocked = 0;
+    boardEmpty(cur); PL.lost = 0;
     PL.frames = [frame('leer')];
     return setState('ready');
   }
 
-  // Stecken noch Darts? Sonst ist die Aufnahme fertig.
-  if (PL.visible) {
-    const left = Detect.changed(PL.empty, cur);
-    if (left < 0.25 * PL.spread && !Detect.find(PL.empty, cur, PL.foot).darts.length) {
-      closeTurn();
-      PL.empty = PL.ref = cur; PL.visible = 0; PL.wait = false; PL.spread = 0; PL.blocked = 0;
+  // Stecken noch Darts? Geprüft wird nur dort, wo sie steckten. Sonst ist die Aufnahme fertig.
+  if (PL.visible && PL.masks.length) {
+    const d = Detect.difference(PL.empty, cur);
+    if (Detect.changed(PL.empty, cur, d) < 0.25 && PL.masks.every(m => Detect.left(d, m) < 0.4)) {
+      closeTurn(); boardEmpty(cur);
       return setState('ready');
     }
   }
   if (PL.resync) { // Dart von Hand eingetragen: aktuelles Bild als neuen Stand nehmen
-    PL.resync = false; PL.ref = cur; PL.spread = Detect.changed(PL.empty, cur);
-    PL.visible = PL.spread > 0.0008 ? Math.max(1, PL.visible) : 0;
+    PL.resync = false; PL.ref = cur;
+    const m = Detect.maskAll(Detect.difference(PL.empty, cur));
+    PL.masks = m.o.length ? [m] : []; PL.visible = m.o.length ? Math.max(1, PL.visible) : 0;
   }
   const open = PL.turn && !PL.turn.closed;
   if (PL.wait || (open && turnFull())) {
-    if (!PL.visible) { if (open) closeTurn(); PL.wait = false; PL.empty = PL.ref = cur; return setState('ready'); }
+    if (!PL.visible) { if (open) closeTurn(); boardEmpty(cur); return setState('ready'); }
     return setState('pull');
   }
 
@@ -125,14 +152,17 @@ function analyse() {
   if (r.area > 0.12) { // Hand, Körper oder verschobenes Handy
     if (!PL.blocked) PL.blocked = Date.now();
     else if (followMove(img)) return;
+    // Scheibe frei und klar zu sehen, nur anders als vorher (z.B. Licht an): neu anfangen
+    else if (!PL.visible && at.ok && at.cover > 0.75 && Date.now() - PL.blocked > 2000) { boardEmpty(cur); return setState('ready'); }
     return PL.state === 'blocked' ? renderPlay() : setState('blocked');
   }
   PL.blocked = 0;
   let news = r.darts;
-  if (PL.visible && news.length) { // Wurde ein Dart herausgezogen statt geworfen? Dann sieht es dort wieder aus wie leer.
-    const d = Detect.difference(PL.empty, cur), at = (x, y) => d[Math.min(Detect.N - 1, Math.max(0, Math.floor((y + Detect.HALF) / Detect.MM))) * Detect.N + Math.min(Detect.N - 1, Math.max(0, Math.floor((x + Detect.HALF) / Detect.MM)))];
-    news = news.filter(b => { let s = 0; for (let t = 4; t < 104; t += 4) s += Math.min(60, at(b.x + b.ux * t, b.y + b.uy * t)); return s / 25 > 12; });
-    if (!news.length) return setState('pull');
+  const before = PL.visible ? PL.empty : PL.old;
+  if (before && news.length) { // Wurde ein Dart herausgezogen statt geworfen? Dann sieht es dort wieder aus wie leer.
+    const d = Detect.difference(before, cur);
+    news = news.filter(b => Detect.left(d, b.mask) > 0.4);
+    if (!news.length) { if (PL.visible) return setState('pull'); boardEmpty(cur, true); return setState('ready'); }
   }
   if (!news.length) {
     if (!PL.visible && r.area < 0.0006) PL.empty = PL.ref = cur; // langsamen Lichtwechsel mitnehmen
@@ -140,13 +170,13 @@ function analyse() {
   }
   if (!open) newTurn();
   news.sort((a, b) => b.sure - a.sure).slice(0, 3 - PL.turn.darts.length).forEach(b => {
-    PL.visible++;
+    PL.visible++; PL.masks.push(b.mask);
     if (turnFull()) return;
     const low = b.sure < 0.65 || news.length > 1, ask = Detect.doubt(b, news.length > 1);
     PL.turn.darts.push({ x: b.x, y: b.y, auto: { x: b.x, y: b.y, sure: b.sure }, ask, low });
     recount();
   });
-  PL.sel = null; PL.ref = cur; PL.spread = Detect.changed(PL.empty, cur);
+  PL.sel = null; PL.ref = cur;
   PL.frames.push(frame('dart' + PL.turn.darts.length));
   saveImage(PL.turn.id);
   if (turnFull()) PL.wait = true;
@@ -165,8 +195,8 @@ function followMove(img) {
   const cur = Detect.flatten(img, r.H);
   if (Detect.changed(PL.ref, cur) > 0.06) return false;
   saveCalib(ptsFromH(r.H, img.w, img.h));
-  PL.ref = cur; PL.blocked = 0;
-  if (!PL.visible) PL.empty = cur; else PL.spread = Detect.changed(PL.empty, cur);
+  PL.ref = cur; PL.blocked = 0; PL.fixH = null;
+  if (!PL.visible) PL.empty = cur;
   setState(PL.wait ? 'pull' : 'ready');
   return true;
 }
@@ -293,15 +323,21 @@ function initPlay() {
   $('btnNext').onclick = () => {
     if (PL.sel != null) { PL.sel = null; return renderPlay(); }
     if (gameOver()) { PL.fix = false; return renderPlay(); }
-    if (!PL.turn || PL.turn.closed) newTurn();     // ganze Aufnahme daneben
-    nextTurn();
-    if (PL.visible) { PL.wait = true; PL.state = 'pull'; }
+    if (Date.now() - PL.pushed < 900) return;      // doppelt getippt
+    PL.pushed = Date.now();
+    const idle = !PL.turn || PL.turn.closed;
+    if (PL.manual) { if (idle) newTurn(); nextTurn(); return renderPlay(); }
+    if (!idle) closeTurn();
+    else if (PL.game && PL.state === 'ready' && !PL.visible) { newTurn(); closeTurn(); }   // ganze Aufnahme daneben
+    // Sofort weiter: Scheibe neu ansehen, egal was die Erkennung gerade meint
+    PL.old = PL.empty || PL.old;
+    Object.assign(PL, { empty: null, visible: 0, wait: false, resync: false, blocked: 0, masks: [], quiet: 0, since: 0, lost: 0, state: 'start' });
     renderPlay();
   };
+  $('go').onclick = () => { if (!PL.manual && (PL.state === 'pull' || PL.state === 'blocked')) $('btnNext').onclick(); };
   $('btnEmpty').onclick = () => {
     if (S.source !== 'camera') return startCamera(false);
-    if (PL.state === 'start') PL.anyway = true; else closeTurn();
-    PL.empty = null; PL.blocked = 0; PL.since = 0; PL.visible = 0; PL.wait = false; PL.state = 'start'; renderPlay();
+    PL.anyway = true; PL.since = 0; renderPlay();
   };
   document.querySelectorAll('.chip').forEach((c, i) => { c.onclick = () => {
     const t = PL.turn;
@@ -338,7 +374,7 @@ function renderPlay() {
   const [sig, main, sub] = find ? ['wait', off ? (S.starting ? 'Kamera startet' : 'Kamera ist aus') : 'Suche Scheibe', off ? (S.starting ? 'Falls das Handy fragt: «Erlauben»' : 'Starten und «Erlauben» wählen') : 'Handy so stellen, dass sie ganz im Bild ist'] : gameOver() && t.closed ? ['wait', 'Korrigieren', darts.some(d => d.ask) ? '' : 'Dart oben antippen, dann «Fertig»'] : {
     start: ['wait', 'Moment', PL.lost ? 'Ich suche die Scheibe' : 'Scheibe leer lassen'], motion: ['wait', 'Warten', 'Es bewegt sich noch etwas'],
     ready: ['ready', aim || who || 'Wirf!', (aim || who ? 'Wirf! ' : '') + (n || v ? `Dart ${n + 1} von 3` : 'Neue Aufnahme')],
-    blocked: ['blocked', 'Stopp', 'Scheibe verdeckt oder Handy verschoben'], pull: PL.manual ? ['pull', note || `${total(t)} Punkte`, '«Weiter» oder nächsten Dart eintippen'] : ['pull', 'Darts ziehen', note || `${total(t)} Punkte`],
+    blocked: ['blocked', 'Stopp', 'Scheibe verdeckt oder Handy verschoben. Frei? Hier tippen'], pull: PL.manual ? ['pull', note || `${total(t)} Punkte`, '«Weiter» oder nächsten Dart eintippen'] : ['pull', 'Darts ziehen', `${note || `${total(t)} Punkte`} · Tippen = weiter`],
   }[PL.state];
   $('goWho').textContent = PL.state === 'ready' && aim && !PL.flash && !gameOver() ? who : '';
   const big = !find && PL.flash || main;
@@ -367,13 +403,13 @@ function renderPlay() {
     }));
   }
   const lost = !off && !PL.manual && PL.state === 'start' && PL.lost > 2, start = off && find && !S.starting;
-  $('btnEmpty').hidden = !lost && !start && !(PL.state === 'blocked' && Date.now() - PL.blocked > 2500);
-  $('btnEmpty').textContent = start ? 'Kamera starten' : lost ? 'Raster passt, trotzdem starten' : 'Scheibe ist leer';
+  $('btnEmpty').hidden = !lost && !start;
+  $('btnEmpty').textContent = start ? 'Kamera starten' : 'Raster passt, trotzdem starten';
   $('btnBounce').textContent = PL.sel != null ? 'Löschen' : 'Abpraller';
   $('btnBounce').disabled = find || PL.sel == null && (PL.state === 'start' || (over && !PL.manual) || gameOver());
   const idle = !t || t.closed;
-  $('btnNext').textContent = PL.sel != null || gameOver() ? 'Fertig' : idle && v && PL.state !== 'pull' ? 'Alle daneben' : 'Weiter';
-  $('btnNext').disabled = find || PL.sel == null && !gameOver() && idle && (!v || PL.state !== 'ready');
+  $('btnNext').textContent = PL.sel != null || gameOver() ? 'Fertig' : idle && v && (PL.manual || PL.state === 'ready' && !PL.visible) ? 'Alle daneben' : 'Weiter';
+  $('btnNext').disabled = find || PL.sel == null && !gameOver() && (PL.state === 'start' || PL.manual && idle && !v);
   if (find && l.dock.left === '0' && l.dock.top !== '0') { // hoch: Hinweis schmal halten, damit man das Kamerabild sieht
     const h = $('btnEmpty').hidden ? 104 : 180; Object.assign($('dock').style, { top: stage.clientHeight - h + 'px', height: h + 'px' });
   }

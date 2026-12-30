@@ -113,8 +113,9 @@ body { display: flex; flex-direction: column; height: 100dvh; overflow: hidden;
 .foot { display: flex; justify-content: space-between; align-items: center; padding: 0 16px 4px; font-size: 14px; color: var(--muted); }
 .link { background: none; border: 0; padding: 10px 0; min-height: 40px; font: inherit; color: inherit; text-decoration: underline; cursor: pointer; }
 
-#ctlPlay { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; padding-left: 14px; padding-right: 14px; }
+#ctlPlay { grid-template-columns: 1fr 1fr 1fr 1.9fr; gap: 8px; padding-left: 14px; padding-right: 14px; }
 #ctlPlay .btn { font-size: 19px; white-space: normal; line-height: 1.05; padding: 0 2px; }
+#ctlPlay #btnNext { min-height: 76px; font-size: 28px; }
 #ctlLive { grid-template-columns: 1.7fr 1fr 1fr; }
 #btnPlay { grid-column: 1 / -1; }
 
@@ -127,7 +128,7 @@ body { display: flex; flex-direction: column; height: 100dvh; overflow: hidden;
   .go-main { font-size: 60px; } .go.long .go-main { font-size: 36px; } .go-sub { font-size: 17px; } .askbox { font-size: 15px; padding: 10px; }
   .top, .calib-info { grid-column: 2; grid-row: 1; flex-direction: column; align-items: flex-start; gap: 6px; padding: 8px 12px; }
   .controls, #ctlLive { grid-column: 2; grid-row: 2; grid-template-columns: 1fr; align-content: start; gap: 8px; padding: 4px 12px; }
-  #ctlPlay { grid-template-columns: 1fr 1fr; padding: 4px 12px; }
+  #ctlPlay { grid-template-columns: repeat(3, 1fr); gap: 6px; padding: 4px 12px; } #ctlPlay .btn { font-size: 15px; } #ctlPlay #btnNext { grid-column: 1 / -1; grid-row: 1; min-height: 60px; font-size: 26px; }
   .play.game .sum { font-size: 58px; } .score { flex: none; font-size: 14px; } .score.tiles { grid-auto-flow: row; grid-template-columns: 1fr 1fr; gap: 4px; } .tile { flex-direction: row; justify-content: space-between; align-items: center; } .tile span { font-size: 12px; } .tile b { font-size: 22px; }
   .stick { position: static; } .hitmap canvas { max-width: 330px; }
   .go-who { font-size: 24px; } .go.xlong .go-main { font-size: 24px; }

@@ -161,6 +161,12 @@ const Detect = (() => {
     return { x, y, ux, uy, len, sure, full, whole: seen >= 0.7 * full };
   }
 
+  const amount = (d, o) => { let s = 0; for (const k of o) s += Math.min(60, d[k]); return s; };
+  // Wie viel von einem Dart ist noch zu sehen (0 = Stelle sieht aus wie leer, 1 = steckt noch)? d = Unterschied zur leeren Scheibe
+  const left = (d, mask) => amount(d, mask.o) / Math.max(1, mask.s);
+  // Alles, was anders ist als bei der leeren Scheibe, als eine Fläche
+  function maskAll(d) { const o = Int32Array.from(blobs(d, 16, 34).filter(b => b.length * MM * MM > 60).flat()); return { o, s: amount(d, o) }; }
+
   // Alle neuen Darts zwischen ref und cur
   // empty = leere Scheibe, um zu wissen, wo frühere Darts stecken
   function find(ref, cur, foot, empty) {
@@ -196,7 +202,8 @@ const Detect = (() => {
     const darts = main.map(m => {
       const t = tip(m.P, foot, d, prior); if (!t || t.len < 14) return null;
       if (m.ax.short > 24 || m.ax.short / m.ax.long > 0.75) t.sure -= 0.4;  // eher zwei Darts oder etwas anderes
-      return { ...t, area: m.a };
+      const o = Int32Array.from(m.P, ([x, y]) => Math.floor((y + HALF) / MM) * N + Math.floor((x + HALF) / MM));
+      return { ...t, area: m.a, mask: { o, s: amount(d, o) } };   // mask: wo dieser Dart im Bild liegt
     }).filter(Boolean);
     // Reste hinter einem anderen Fund (z.B. ein einzelnes Flight) gehören zu diesem Dart
     const rest = darts.filter(b => !b.whole && darts.some(a => {
@@ -223,5 +230,5 @@ const Detect = (() => {
     return options(b, 1.5, 2.5).length > 1 ? options(b, 2.5, 7).slice(0, 4) : null;
   }
 
-  return { N, MM, HALF, flatten, cameraFoot, difference, changed, find, options, doubt };
+  return { N, MM, HALF, flatten, cameraFoot, difference, changed, left, maskAll, find, options, doubt };
 })();
