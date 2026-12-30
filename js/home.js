@@ -143,7 +143,7 @@ const Home = (() => {
   function explain(around, m) {
     const d = el('details', 'explain'), li = (c, t) => { const e = box('leg', el('i', c), el('span', '', t)); return e; };
     d.open = around; d.append(el('summary', '', 'So liest du die Grafik'));
-    d.append(el('p', '', around ? 'Alle Ziele sind übereinandergelegt: Die Mitte ist immer die Mitte des Felds, auf das du gezielt hast, zum Beispiel die Mitte der T20. Jeder Punkt zeigt, wie weit und in welche Richtung ein Dart davon weg war. Die Ringe geben den Abstand in Millimetern an.'
+    d.append(el('p', '', around ? 'Das gelbe Fadenkreuz in der Mitte ist immer dein Ziel, also die Mitte des Felds, auf das du werfen solltest. Bei mehreren Zielen sind alle übereinandergelegt. Jeder Punkt zeigt, wie weit und in welche Richtung ein Dart davon weg war. Die Ringe geben den Abstand in Millimetern an.'
       : 'Jeder Punkt ist ein Dart, dort wo er steckte.'));
     d.append(li('hit', 'Treffer: Der Dart steckt im Zielfeld. Bei einfachen Zahlen zählt das ganze Zahlenfeld.'), li('miss', 'Nicht im Zielfeld, auch wenn es nur ein Millimeter war.'));
     if (m) d.append(li('mid', 'Deine Mitte: Dort liegen deine Darts im Durchschnitt.' + (m.n >= 5 ? ' In der weissen Ellipse stecken rund zwei Drittel der Darts. Je kleiner sie ist, desto ruhiger wirfst du.' : '')));
@@ -159,27 +159,29 @@ const Home = (() => {
   function hitMap() {
     const g = PL.game, info = PL.view.info, all = g.players.map((_, p) => Stats.collect(g, info, p));
     if (!all.some(a => a.darts.length)) return null;
-    let who = Math.max(0, g.players.findIndex((p, i) => p.id === 'me' && all[i].darts.length)), aim = '', around = false;
+    let who = Math.max(0, g.players.findIndex((p, i) => p.id === 'me' && all[i].darts.length)), aim = '', around = ['rand', 'halve', 'clock', 'bob', 'drill'].includes(g.mode);   // festes Ziel pro Dart: Ziel in die Mitte
     if (!all[who].darts.length) who = all.findIndex(a => a.darts.length);
     const root = el('div', 'hitmap'), cv = el('canvas'); cv.width = cv.height = 760;
     const fill = () => {
       const { darts, blind } = all[who], count = {}, few = el('div', 'seg wrap');
       darts.forEach(d => { if (d.aim) count[d.aim] = (count[d.aim] || 0) + 1; });
       const aims = Object.keys(count).filter(a => count[a] >= 3).sort((a, b) => count[b] - count[a]).slice(0, 7);
+      // Gemischte Zufallsfelder: nach Feldtyp statt nach einzelnen Feldern auswählen
+      const types = g.mode === 'rand' ? [...new Set(darts.filter(d => d.aim).map(d => Modes.typeOf(d.aim)))] : []; if (types.length > 1) aims.splice(0, 9, ...types);
       if (aim && !aims.includes(aim)) aim = '';
-      const list = aim ? darts.filter(d => d.aim === aim) : darts, m = Stats.measure(list);
-      if (around && !m) around = false;
+      const list = aim ? darts.filter(d => d.aim && (d.aim === aim || Modes.typeOf(d.aim) === aim)) : darts, m = Stats.measure(list);
+      const ring = around && !!m, single = types.length > 1 ? '' : aim;
       if (aims.length > 1) for (const a of ['', ...aims]) { const b = el('button', 'btn', a || 'Alle', () => { aim = a; fill(); }); b.setAttribute('aria-pressed', a === aim); few.append(b); }
-      if (around) Stats.drawAround(cv, list); else Stats.drawMap(cv, list, aim || (aims.length === 1 && Object.keys(count).length === 1 ? aims[0] : ''));
+      if (ring) Stats.drawAround(cv, list); else Stats.drawMap(cv, list, single || (aims.length === 1 && Object.keys(count).length === 1 ? aims[0] : ''));
       cv.setAttribute('role', 'img'); cv.setAttribute('aria-label', `Trefferkarte mit ${list.length} Darts`);
       const row = (a, b) => box('rrow', el('span', '', a), el('b', '', b));
       root.replaceChildren(...[el('h3', '', 'Trefferkarte'),
         g.players.length > 1 ? segment(g.players.map((p, i) => [i, p.name]), who, i => { who = i; aim = ''; fill(); }) : null,
         few.childNodes.length ? few : null,
-        m ? segment([[false, 'Auf der Scheibe'], [true, 'Rund ums Ziel']], around, v => { around = v; fill(); }) : null, cv,
+        m ? segment([[false, 'Auf der Scheibe'], [true, 'Rund ums Ziel']], ring, v => { around = v; fill(); }) : null, cv,
         m ? box('rows', row('Ziel getroffen', `${m.hits} von ${m.n}`), row('Im Schnitt neben dem Ziel', `${Math.round(m.off)} mm`), row('Deine Mitte liegt', Stats.drift(m)), row('Streuung um deine Mitte', `${Math.round(m.spread)} mm`)) : null,
         ...(g.mode === 'rand' || g.mode === 'halve' ? [el('h3', '', g.mode === 'rand' ? 'Genauigkeit pro Feldtyp' : 'Genauigkeit pro Ziel'), box('rows', ...Stats.groups(g.mode, darts).map(([k, h, n, v]) => row(k, `${h} von ${n} · ${Math.round(v)} mm daneben`)))] : []),
-        explain(around, m),
+        explain(ring, m),
         ...tipBox(all[who].darts),
         el('p', 'about small', [!m ? 'Für die Streuung braucht es mindestens 3 Darts auf ein Ziel.' : '',
           g.mode === 'halve' ? 'Bei Zahlen wird der Abstand zum Triple gemessen, bei beliebigem Doppel oder Triple zum nächsten.' : '',

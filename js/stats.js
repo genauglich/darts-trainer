@@ -134,16 +134,25 @@ const Stats = (() => {
     if (m) spreadMark(g, f.cx + (c[0] + m.mx) * f.s, f.cy + (c[1] + m.my) * f.s, f.s, m);
   }
 
-  // Alle Ziele übereinandergelegt: wie liegen die Darts zum jeweiligen Ziel?
+  // Das Ziel ist immer die Mitte. Ein einzelnes Ziel: echte Scheibe dahinter. Mehrere: alle Ziele übereinandergelegt.
   function drawAround(cv, darts) {
     const g = cv.getContext('2d'), N = cv.width, a = darts.filter(d => d.aim), m = measure(darts);
-    const far = a.map(d => Math.hypot(d.dx, d.dy)).sort((x, y) => x - y)[Math.floor(a.length * 0.9)] || 0, step = far > 60 ? 40 : 20, max = step * 4, s = N / 2 / (max * 1.06), c = N / 2;
+    const far = a.map(d => Math.hypot(d.dx, d.dy)).sort((x, y) => x - y)[Math.floor(a.length * 0.9)] || 0, step = far > 65 ? 40 : far > 33 ? 20 : 10, max = step * 4, s = N / 2 / (max * 1.06), c = N / 2;
     g.clearRect(0, 0, N, N); g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = `600 ${N / 26}px -apple-system, sans-serif`;
-    for (let k = 4; k; k--) { g.beginPath(); g.arc(c, c, k * step * s, 0, 7); g.fillStyle = k % 2 ? '#1d2740' : '#161d30'; g.fill(); g.lineWidth = 2; g.strokeStyle = '#2e3854'; g.stroke(); }
-    g.fillStyle = '#ffd23f'; g.beginPath(); g.arc(c, c, 4 * s, 0, 7); g.fill();
+    const one = a.length && a.every(d => d.aim === a[0].aim) ? a[0].aim : '';
+    if (one) {
+      const [x, y] = center(one), f = { cx: c - x * s, cy: c - y * s, s };
+      drawFace(g, f); g.fillStyle = 'rgba(7,10,18,.45)'; g.fillRect(0, 0, N, N); drawAim(one, f, g);
+      g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = `600 ${N / 26}px -apple-system, sans-serif`;
+    }
+    for (let k = 4; k; k--) { g.beginPath(); g.arc(c, c, k * step * s, 0, 7); g.fillStyle = k % 2 ? '#1d2740' : '#161d30'; if (!one) g.fill(); g.lineWidth = 2; g.strokeStyle = one ? 'rgba(241,243,248,.45)' : '#2e3854'; g.stroke(); }
     a.forEach(d => { const k = Math.min(1, max / Math.max(1, Math.hypot(d.dx, d.dy))); dot(g, c + d.dx * k * s, c + d.dy * k * s, N / 75, color(d)); });
     if (m) spreadMark(g, c + m.mx * s, c + m.my * s, s, m);
-    g.fillStyle = '#a3abbd'; for (let k = 1; k <= 4; k++) g.fillText(k * step + (k === 4 ? ' mm' : ''), c, c + (k * step - step * 0.2) * s);
+    for (const [w, l] of [[13, '#0d1220'], [6, '#ffd23f']]) { // Ziel: gelbes Fadenkreuz genau in der Mitte, zuoberst
+      g.lineWidth = w; g.strokeStyle = l; g.beginPath(); g.arc(c, c, 24, 0, 7);
+      for (const [x, y] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { g.moveTo(c + x * 14, c + y * 14); g.lineTo(c + x * 38, c + y * 38); } g.stroke();
+    }
+    g.fillStyle = one ? '#f1f3f8' : '#a3abbd'; for (let k = 1; k <= 4; k++) g.fillText(k * step + (k === 4 ? ' mm' : ''), c, c + (k * step - step * 0.2) * s);
   }
 
   return { center, aimsOf, collect, measure, tips, MIN, groups, drift, drawMap, drawAround, GUESS };
