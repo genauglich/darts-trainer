@@ -16,6 +16,11 @@ const Stats = (() => {
   const TRIPLES = ['T20', 'T19', 'T18', 'T17', 'T16', 'T15'];
   function aimsOf(mode, darts, info) {
     const aims = darts.map((_, k) => info.aims[k] || null);
+    if (mode === 'halve') return aims.map((a, k) => { // Zahl: gemessen wird zum Triple. Beliebiges Doppel/Triple: zum nächsten
+      const d = darts[k]; if (!a || d.bounce || d.x == null) return a;
+      if (a[0] === '*') return Board.ORDER.map(n => a[1] + n).sort((p, q) => dist([d.x, d.y], center(p)) - dist([d.x, d.y], center(q)))[0];
+      return +a ? 'T' + a : a;
+    });
     if (!GUESS.includes(mode)) return aims;
     const pos = d => [d.x, d.y], free = darts.map((d, k) => !d.bounce && d.x != null && !!aims[k] && (info.free ? !!info.free[k] : aims[k] === 'T20')), on = darts.filter((_, k) => free[k]);
     if (on.length) {
@@ -35,8 +40,8 @@ const Stats = (() => {
       t.darts.forEach((d, k) => {
         if (d.bounce || d.x == null) { blind++; return; }
         const aim = aims[k];
-        const c = aim && center(aim), s = Board.score(d.x, d.y), a = aim && Modes.parse(aim);
-        out.push({ x: d.x, y: d.y, k, aim, dx: c ? d.x - c[0] : null, dy: c ? d.y - c[1] : null, hit: !!a && s.num === a.num && (a.mult === 1 || s.mult === a.mult) });
+        const c = aim && center(aim), s = Board.score(d.x, d.y), a = aim && Modes.parse(aim), goal = info[i].aims[k] || null;
+        out.push({ x: d.x, y: d.y, k, goal, aim, dx: c ? d.x - c[0] : null, dy: c ? d.y - c[1] : null, hit: !!a && (game.mode === 'halve' ? Modes.hits(goal, s) : s.num === a.num && (a.mult === 1 || s.mult === a.mult)) });
       });
     });
     return { darts: out, blind };
@@ -51,6 +56,13 @@ const Stats = (() => {
     const h = (xx + yy) / 2, q = Math.hypot((xx - yy) / 2, xy), k = 1.48 * Math.sqrt(n / (n - 1));
     return { n, mx, my, off: mean(d => Math.hypot(d.dx, d.dy)), spread: mean(d => Math.hypot(d.dx - mx, d.dy - my)), hits: a.filter(d => d.hit).length,
       ell: { a: k * Math.sqrt(h + q), b: k * Math.sqrt(Math.max(0, h - q)), rot: Math.atan2(2 * xy, xx - yy) / 2 } };
+  }
+
+  // Treffer und Abweichung pro Feldtyp oder Ziel: [Name, Treffer, Darts, mm]
+  function groups(mode, darts) {
+    const by = new Map(), name = d => mode === 'halve' ? Modes.label(d.goal) : Modes.typeOf(d.aim);
+    darts.filter(d => d.aim).forEach(d => { const g = by.get(name(d)) || [0, 0, 0]; g[0] += d.hit; g[1]++; g[2] += Math.hypot(d.dx, d.dy); by.set(name(d), g); });
+    return [...by].map(([k, [h, n, s]]) => [k, h, n, s / n]);
   }
 
   function drift(m) {
@@ -134,5 +146,5 @@ const Stats = (() => {
     g.fillStyle = '#a3abbd'; for (let k = 1; k <= 4; k++) g.fillText(k * step + (k === 4 ? ' mm' : ''), c, c + (k * step - step * 0.2) * s);
   }
 
-  return { center, aimsOf, collect, measure, tips, MIN, drift, drawMap, drawAround, GUESS };
+  return { center, aimsOf, collect, measure, tips, MIN, groups, drift, drawMap, drawAround, GUESS };
 })();

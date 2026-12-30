@@ -30,7 +30,7 @@ const Home = (() => {
     if (pl.length > 1 && opts.first === 'bull') return begin('bull', { next: { mode, opts: o } }, pl);
     begin(mode, o, turnTo(pl, i));
   }
-  const many = () => mode === 'x01';                   // Modi mit mehreren Spielern
+  const many = () => mode === 'x01' || !!Modes.LIST[mode].many;                   // Modi mit mehreren Spielern
   const turnTo = (pl, i) => i > 0 ? [...pl.slice(i), ...pl.slice(0, i)] : pl;   // Person i beginnt
   let bullT;
   function afterBull(i) {                              // Ausbullen fertig oder übersprungen: Spiel starten
@@ -51,7 +51,7 @@ const Home = (() => {
       el('button', 'btn primary', `${title(old)} weiterspielen`, () => startPlay(old)),
       el('button', 'link', 'Verwerfen', () => { localStorage.removeItem('darts.game'); show(); })));
     const card = (name, sub, go) => { const b = el('button', 'card', null, go); b.append(el('span', 'card-name', name), el('span', 'card-sub', sub)); return b; };
-    const subs = { x01: 'Allein oder bis 4 Spieler', drill: 'T20 trainieren', bob: 'Alle Doppel', clock: '1 bis 20 und Bull', c121: 'Checkouts, immer höher', co: 'Zufälliger Rest' };
+    const subs = { x01: 'Allein oder bis 4 Spieler', drill: 'T20 trainieren', bob: 'Alle Doppel', clock: '1 bis 20 und Bull', c121: 'Checkouts, immer höher', co: 'Zufälliger Rest', rand: 'Einzel, Doppel, Triple', halve: 'Treffen oder halbieren' };
     if (S.source !== 'camera') kids.push(el('button', 'btn primary', 'Kamera starten', () => startCamera(false)));
     kids.push(box('cards', ...Object.keys(subs).map(m => card(Modes.LIST[m].name, last[m] ? 'Zuletzt: ' + last[m] : subs[m], () => open(m))),
       card('Frei werfen', 'Nur zählen', () => startPlay(null)),
@@ -74,22 +74,36 @@ const Home = (() => {
         });
         b.setAttribute('aria-pressed', on >= 0);
         const e = el('button', 'btn pen', '✎', () => { edit = p.id; show(); }); e.setAttribute('aria-label', p.name + ' umbenennen');
-        kids.push(box('prow', b, segment([[301, '301'], [501, '501']], p.start, v => { p.start = v; show(); }), e));
-        if (on < 0) continue;
+        const x01 = mode === 'x01';
+        kids.push(box('prow', b, x01 ? segment([[301, '301'], [501, '501']], p.start, v => { p.start = v; show(); }) : null, e));
+        if (on < 0 || !x01) continue;
         const d = el('button', 'btn', p.dbl === false ? 'Single Out' : 'Double Out', () => { p.dbl = p.dbl === false; show(); }); d.setAttribute('aria-pressed', p.dbl !== false);
         kids.push(box('psub', d, segment(['T20', 'T19', 'T18', 'T17'].map(a => [a, a]), p.aim || 'T20', v => { p.aim = v; show(); })));
       }
       kids.push(edit === 'new' ? nameRow(null) : el('button', 'btn', '+ Spieler', () => { edit = 'new'; show(); }));
     }
-    if (many()) kids.push(el('p', 'about small', 'Single Out = jedes Feld darf das Spiel beenden, antippen zum Wechseln. T20 bis T17 = dein Ziel beim Punktesammeln.'));
+    if (mode === 'x01') kids.push(el('p', 'about small', 'Single Out = jedes Feld darf das Spiel beenden, antippen zum Wechseln. T20 bis T17 = dein Ziel beim Punktesammeln.'));
     if (many() && sel.length > 1) {
       const f = opts.first === 'bull' || sel.includes(opts.first) ? opts.first : sel[0];
       kids.push(el('h3', '', 'Wer beginnt?'), segmentWrap([['bull', 'Ausbullen'], ...sel.map(id => [id, players.find(p => p.id === id).name])], f, v => { opts.first = v; show(); }));
     }
     for (const o of M.opts) if (!o.multi || sel.length > 1) kids.push(el('h3', '', o.label), segment(o.vals, opts[o.key], v => { opts[o.key] = v; show(); }));
+    if (mode === 'halve') kids.push(...halveList());
     const cam = el('p', 'about'); cam.id = 'setupCam'; kids.push(cam);
     kids.push(box('row2', el('button', 'btn', 'Zurück', () => { store(); S.view = 'home'; show(); }), el('button', 'btn primary', 'Los', start)));
     return kids;
+  }
+
+  // Halve-It: Abfolge anzeigen, eigene Liste bearbeiten
+  function halveList() {
+    if (opts.list === 'rnd') return [el('p', 'about small', '9 Runden: Zahlen, Doppel und Triple bunt gemischt, am Schluss Bull.')];
+    if (opts.list !== 'own') return [el('p', 'about small', Modes.HALVE.map(l => l === '*D' ? 'beliebiges Doppel' : l === '*T' ? 'beliebiges Triple' : l).join(' · '))];
+    const own = opts.own = opts.own || [...Modes.HALVE], pick = el('select', 'name'), add = (v, t) => { const o = el('option', '', t); o.value = v; pick.append(o); };
+    add('', '+ Ziel hinzufügen'); add('*D', 'Beliebiges Doppel'); add('*T', 'Beliebiges Triple'); add('Bull', 'Bull');
+    for (const [p, t] of [['', ''], ['D', 'Doppel '], ['T', 'Triple ']]) for (let n = 20; n; n--) add(p + n, t + n);
+    pick.setAttribute('aria-label', 'Ziel hinzufügen'); pick.onchange = () => { if (pick.value && own.length < 20) { own.push(pick.value); show(); } };
+    const row = el('div', 'seg wrap'); own.forEach((l, i) => { const b = el('button', 'btn', `${Modes.label(l)} ✕`, () => { if (own.length > 1) own.splice(i, 1); show(); }); b.setAttribute('aria-label', `${Modes.label(l)} entfernen`); row.append(b); });
+    return [row, box('prow', pick, el('button', 'btn', 'Standard', () => { opts.own = [...Modes.HALVE]; show(); }))];
   }
 
   // Einstellungen für Ton und Ansagen
@@ -154,9 +168,11 @@ const Home = (() => {
         few.childNodes.length ? few : null,
         m ? segment([[false, 'Auf der Scheibe'], [true, 'Rund ums Ziel']], around, v => { around = v; fill(); }) : null, cv,
         m ? box('rows', row('Ziel getroffen', `${m.hits} von ${m.n}`), row('Im Schnitt neben dem Ziel', `${Math.round(m.off)} mm`), row('Deine Mitte liegt', Stats.drift(m)), row('Streuung um deine Mitte', `${Math.round(m.spread)} mm`)) : null,
+        ...(g.mode === 'rand' || g.mode === 'halve' ? [el('h3', '', g.mode === 'rand' ? 'Genauigkeit pro Feldtyp' : 'Genauigkeit pro Ziel'), box('rows', ...Stats.groups(g.mode, darts).map(([k, h, n, v]) => row(k, `${h} von ${n} · ${Math.round(v)} mm daneben`)))] : []),
         explain(around, m),
         ...tipBox(all[who].darts),
         el('p', 'about small', [!m ? 'Für die Streuung braucht es mindestens 3 Darts auf ein Ziel.' : '',
+          g.mode === 'halve' ? 'Bei Zahlen wird der Abstand zum Triple gemessen, bei beliebigem Doppel oder Triple zum nächsten.' : '',
           Stats.GUESS.includes(g.mode) ? 'Als Ziel gilt dein Standard-Ziel, beim Checkout der empfohlene Weg. Liegt eine Aufnahme klar um ein anderes Triple, gilt dieses.' : '', blind ? `${blind} ${blind === 1 ? 'Dart' : 'Darts'} ohne Position (Abpraller oder eingetippt).` : ''].filter(Boolean).join(' '))].filter(Boolean));
     };
     fill();

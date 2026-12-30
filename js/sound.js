@@ -63,7 +63,7 @@ const Sound = (() => {
     say(n ? cap(word(n)) + (n >= 100 ? '!' : '.') : opt.lang === 'de' ? 'Keine Punkte.' : 'No score.', { big: n >= 100 ? 1 : 0 });
   }
   // Fertiger Satz: [Deutsch, Englisch]
-  function text(pair, big) { if (opt.call) { quiet(); say(pair[opt.lang === 'de' ? 0 : 1], { big }); } }
+  function text(pair, big, after) { if (opt.call) { if (!after) quiet(); say(pair[opt.lang === 'de' ? 0 : 1], { big }); } }
   function need(rest, name) {
     if (!opt.call || !opt.rest) return;
     const w = word(rest); say(opt.lang === 'de' ? `${name ? name + ', du' : 'Du'} brauchst ${w}.` : `${name ? name + ', you' : 'You'} require ${w}.`);

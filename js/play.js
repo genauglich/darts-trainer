@@ -203,7 +203,7 @@ function analyse() {
   saveImage(PL.turn.id);
   if (turnFull()) PL.wait = true;
   saveTurn();
-  Sound.dart(PL.turn.darts.some(d => d.ask)); clearTimeout(PL.callT); PL.callT = setTimeout(callTurn, 350);
+  Sound.dart(PL.turn.darts.some(d => d.ask)); clearTimeout(PL.callT); PL.callT = setTimeout(() => { callTurn(); if (PL.game && PL.game.opts.per === 1 && PL.game.mode === 'rand' && !turnFull()) callAim(); }, 350);
   PL.state = PL.wait ? 'pull' : 'ready';
   PL.flash = PL.game && PL.game.mode === 'bull' ? lastOf(PL.view.info).note : field(PL.turn.darts[PL.turn.darts.length - 1]).label;   // kurz gross zeigen, was erkannt wurde
   clearTimeout(PL.flashT); PL.flashT = setTimeout(() => { PL.flash = ''; renderPlay(); }, 1200);
@@ -236,7 +236,10 @@ function closeTurn() {
   t.closed = true; PL.turns++; recount(); saveTurn(); callTurn(true);
   // 501: Rest ansagen, sobald ein Checkout möglich ist
   if (PL.game && PL.game.mode === 'x01' && !PL.view.done && PL.view.show.text) Sound.need(PL.view.show.big, PL.view.show.name);
+  callAim();
 }
+// Zufallsfelder, Halve-It: nächstes Ziel ansagen
+function callAim() { const M = PL.game && Modes.LIST[PL.game.mode]; if (M && M.call && !PL.view.done) Sound.text(M.call(PL.view.st), 0, true); }
 // Punkte ansagen, sobald die Aufnahme fertig ist. Nach einer Korrektur nochmals, falls sich etwas ändert.
 function callTurn(force) {
   const t = PL.turn; if (!t || PL.drag || !force && (!(t.closed || turnFull()) || t.darts.some(d => d.ask))) return;
@@ -405,7 +408,7 @@ function renderPlay() {
   document.querySelector('.chips').hidden = !!v && PL.game.mode === 'bull';
   $('sumCap').textContent = !v ? (t && t.closed ? 'Letzte Aufnahme' : 'Aufnahme') : (show.name && (!t || t.closed || !turnFull()) ? show.name + ' · ' : '') + show.cap;
   $('sum').textContent = show ? show.big : total(t);
-  $('turnCap').textContent = t && t.closed ? 'Letzte Aufnahme' : 'Aufnahme'; $('turnSum').textContent = t ? total(t) : '–';
+  $('turnCap').textContent = t && t.closed ? 'Zuletzt' : 'Aufnahme'; $('turnSum').textContent = show && show.turn != null ? (t && t.closed ? lastOf(v.info).got || 0 : show.turn) : t ? total(t) : '–';
   renderScore(show);
   $('playInfo').classList.toggle('old', !!t && t.closed);
   document.querySelectorAll('.chip').forEach((c, i) => {
@@ -416,12 +419,12 @@ function renderPlay() {
   });
   const n = t && !t.closed ? darts.length : 0, note = v && t && v.info.length ? lastOf(v.info).note : '', over = !!t && !t.closed && turnFull();
   // gross: das nächste Feld, klein: wie es danach weitergeht
-  const aim = show ? show.aim : '', who = show ? show.name || '' : '', later = show && show.text ? show.text.split(' ').slice(1).join(', ') : '';
+  const aim = show ? show.title || show.aim : '', who = show ? show.name || '' : '', later = show && show.text && !show.title ? show.text.split(' ').slice(1).join(', ') : '';
   const goal = show && show.goal && !aim ? `Ziel ${show.goal}` : '';
   const off = S.source !== 'camera', find = searching();
   const [sig, main, sub] = find ? ['wait', off ? (S.starting ? 'Kamera startet' : 'Kamera ist aus') : PL.gone && PL.found ? 'Gefunden' : PL.empty || PL.old ? 'Scheibe verloren' : 'Suche Scheibe', off ? (S.starting ? 'Falls das Handy fragt: «Erlauben»' : 'Starten und «Erlauben» wählen') : S.hint || (PL.found ? 'Handy ruhig stehen lassen' : 'Handy so stellen, dass sie ganz im Bild ist')] : gameOver() && t.closed ? ['wait', 'Korrigieren', darts.some(d => d.ask) ? '' : 'Dart oben antippen, dann «Fertig»'] : {
     start: ['wait', 'Moment', 'Scheibe leer lassen'], motion: ['wait', 'Warten', 'Es bewegt sich noch etwas'],
-    ready: ['ready', aim || who || 'Wirf!', [show && show.tie ? 'Gleichstand, nochmals' : '', later ? `dann ${later}` : goal, aim || who ? 'Wirf!' : '', PL.game && PL.game.mode === 'bull' ? '' : n || v ? `Dart ${n + 1} von 3` : 'Neue Aufnahme'].filter(Boolean).join(' · ')],
+    ready: ['ready', aim || who || 'Wirf!', [show && show.sub, show && show.tie ? 'Gleichstand, nochmals' : '', later ? `dann ${later}` : goal, aim || who ? 'Wirf!' : '', PL.game && PL.game.mode === 'bull' ? '' : n || v ? `Dart ${n + 1} von 3` : 'Neue Aufnahme'].filter(Boolean).join(' · ')],
     blocked: ['blocked', 'Stopp', 'Scheibe verdeckt oder Handy verschoben. Frei? Hier tippen'], pull: PL.manual ? ['pull', note || `${total(t)} Punkte`, '«Weiter» oder nächsten Dart eintippen'] : ['pull', PL.game && PL.game.mode === 'bull' ? 'Dart ziehen' : 'Darts ziehen', `${note || `${total(t)} Punkte`} · Tippen = weiter`],
   }[PL.state];
   $('goWho').textContent = PL.state === 'ready' && aim && !PL.flash && !gameOver() ? who : '';
@@ -487,8 +490,9 @@ function renderScore(show) {
 const turnOpenFull = () => !!PL.turn && !PL.turn.closed && turnFull();
 // Ziel auf der Scheibe umranden
 function drawAim(label, f, g = ctx) {
-  const a = Modes.parse(label), R = Board.R, c = Math.PI / 180;
+  const R = Board.R, c = Math.PI / 180, ring = label[0] === '*', a = ring ? null : Modes.parse(label);
   g.beginPath();
+  if (ring) { const [r1, r2] = label === '*D' ? [R.doubleIn, R.doubleOut] : [R.tripleIn, R.tripleOut]; g.arc(f.cx, f.cy, r1 * f.s, 0, 7); g.moveTo(f.cx + r2 * f.s, f.cy); g.arc(f.cx, f.cy, r2 * f.s, 0, 7); } else
   if (a.num === 25) g.arc(f.cx, f.cy, (label === 'Bull' ? R.bull : R.outerBull) * f.s + 2, 0, 7);
   else {
     const m = Board.ORDER.indexOf(a.num) * 18 - 90, [r1, r2] = a.mult === 2 ? [R.doubleIn, R.doubleOut] : a.mult === 3 ? [R.tripleIn, R.tripleOut] : [R.outerBull, R.doubleOut];

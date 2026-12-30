@@ -33,4 +33,8 @@ const quote = { ohne: 1 - share(30, () => g0(20), /gleichmässig/), rechts: shar
 print(JSON.stringify(quote));
 ok(quote.ohne < 0.15 && quote.links === 0 && quote.rechts > 0.85 && quote.unten > 0.75 && quote.muede > 0.6 && quote.dritter > 0.8 && quote.hoehe > 0.85, 'Hinweise');
 ok(Stats.tips(game(8, () => [20, 0])).length === 0, 'zu wenige für Hinweise');
+q = S('halve', [at('15'), at('D7'), near('T19', 6, 0)], ['15', '*D', '19']);
+ok(q.darts.map(d => d.aim).join() === 'T15,D7,T19' && q.darts.every(d => d.hit), 'Halve: Ziele');
+ok(JSON.stringify(Stats.groups('halve', q.darts).map(g => g.slice(0, 3))) === '[["15",1,1],["Doppel",1,1],["19",1,1]]', 'Gruppen Halve');
+ok(Stats.groups('rand', S('rand', [at('D7'), at('3'), at('T4')], ['D7', 'D7', 'T4']).darts).map(g => g.slice(0, 3).join(':')).join() === 'Doppel:1:2,Triple:1:1', 'Gruppen Feldtyp');
 print(bad ? bad + ' falsch' : `Alle ${n} Prüfungen ok`);

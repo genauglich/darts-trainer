@@ -201,6 +201,84 @@ const Modes = (() => {
     },
   };
 
+  /* ---------- Zufallsfelder ---------- */
+  const any = (rnd, l) => l[Math.floor(rnd() * l.length)];
+  const TYPE = { E: ['', 'Einzel'], D: ['D', 'Doppel'], T: ['T', 'Triple'] };
+  const typeOf = l => l === 'Bull' || l[0] === 'D' ? 'Doppel' : l[0] === 'T' ? 'Triple' : 'Einzel';
+  // Feldname zum Anzeigen und Ansagen. *D / *T = beliebiges Doppel / Triple
+  const label = l => l === '*D' ? 'Doppel' : l === '*T' ? 'Triple' : l;
+  function speak(l) {
+    if (l === '*D') return ['Beliebiges Doppel', 'Any double']; if (l === '*T') return ['Beliebiges Tripel', 'Any treble'];
+    const f = parse(l); return f.num === 25 ? ['Bull', 'Bull'] : [['', '', 'Doppel ', 'Tripel '][f.mult] + f.num, ['', '', 'double ', 'treble '][f.mult] + f.num];
+  }
+  const hits = (goal, f) => goal === '*D' ? f.mult === 2 : goal === '*T' ? f.mult === 3 : goal === 'Bull' ? f.num === 25 : parse(goal).mult === 1 ? f.num === parse(goal).num : f.label === goal;
+
+  LIST.rand = {
+    name: 'Zufallsfelder', about: 'Die App gibt dir zufällige Felder vor. Am Schluss siehst du, wie genau du pro Feldtyp wirfst.', opts: [
+      { key: 'type', label: 'Welche Felder', def: 'mix', vals: [['mix', 'Gemischt'], ['E', 'Einzel'], ['D', 'Doppel'], ['T', 'Triple']] },
+      { key: 'per', label: 'Neues Feld nach', def: 3, vals: [[3, '3 Darts'], [1, 'jedem Dart']] },
+      { key: 'n', label: 'Aufnahmen', def: 10, vals: [[5, '5'], [10, '10'], [20, '20']] }],
+    prepare: (o, rnd = Math.random) => {
+      const seq = [], len = o.per === 1 ? o.n * 3 : o.n; let bag = [];
+      while (seq.length < len) {
+        if (!bag.length) bag = ['E', 'D', 'T'].sort(() => rnd() - 0.5);     // gemischt: alle drei Typen kommen gleich oft
+        const l = TYPE[o.type === 'mix' ? bag[0] : o.type][0] + (1 + Math.floor(rnd() * 20));
+        if (!seq.slice(-3).some(x => parse(x).num === parse(l).num)) { seq.push(l); bag.shift(); }
+      }
+      return { ...o, seq };
+    },
+    init: g => ({ seq: g.opts.seq, per: g.opts.per, of: g.opts.n, i: 0, hits: 0, darts: 0, by: {} }),
+    begin: () => {},
+    aim: st => st.seq[Math.min(st.seq.length - 1, st.per === 1 ? st.i * 3 + Math.min(st.n, 2) : st.i)],
+    dart: (st, f) => { st.n--; const l = LIST.rand.aim(st), b = st.by[typeOf(l)] = st.by[typeOf(l)] || [0, 0], h = l[0] === 'D' || l[0] === 'T' ? f.label === l : f.num === parse(l).num; st.n++; st.now = (st.n > 1 ? st.now : 0) + h; st.hits += h; b[0] += h; b[1]++; st.darts++; },
+    say: (st, full) => full ? [`${st.n ? st.now : 0} getroffen.`, `${st.n ? st.now : 0} hit.`] : null,
+    note: st => `${st.n ? st.now : 0} getroffen`,
+    end: st => { st.i++; if (st.i >= st.of) st.done = true; },
+    call: st => speak(LIST.rand.aim(st)),
+    show: st => ({ cap: 'Treffer', turn: null, big: st.hits, text: st.done ? '' : LIST.rand.aim(st), aim: st.done ? '' : LIST.rand.aim(st), stat: `Aufnahme ${Math.min(st.i + 1, st.of)} von ${st.of} · ${st.darts} Darts` }),
+    result: st => ({ title: 'Training fertig', big: `${st.hits} von ${st.darts}`, short: `${pct(st.hits, st.darts)} getroffen`, rows: Object.entries(st.by).map(([k, [a, b]]) => [k + ' getroffen', `${a} von ${b} (${pct(a, b)})`]) }),
+  };
+
+  /* ---------- Halve-It ---------- */
+  const HALVE = ['15', '16', '*D', '17', '18', '*T', '19', '20', 'Bull'];
+  LIST.halve = {
+    name: 'Halve-It', about: 'Jede Runde hat ein Ziel, nur Treffer darauf zählen. Trifft keiner deiner drei Darts, werden deine Punkte halbiert.', many: true, opts: [
+      { key: 'list', label: 'Ziele', def: 'std', vals: [['std', 'Standard'], ['rnd', 'Zufällig'], ['own', 'Eigene']] },
+      { key: 'start', label: 'Startwert', def: 40, vals: [[0, '0'], [20, '20'], [40, '40'], [100, '100']] }],
+    prepare: (o, rnd = Math.random) => {
+      let seq = HALVE;
+      if (o.list === 'own' && o.own && o.own.length) seq = o.own;
+      if (o.list === 'rnd') {
+        const nums = Array.from({ length: 20 }, (_, i) => '' + (i + 1)).map(v => [rnd(), v]).sort((a, b) => a[0] - b[0]).map(v => v[1]);
+        seq = [nums[0], nums[1], '*D', nums[2], 'D' + nums[3], '*T', nums[4], 'T' + any(rnd, [15, 16, 17, 18, 19, 20]), 'Bull'];
+      }
+      return { ...o, seq };
+    },
+    init: g => ({ seq: g.opts.seq, i: 0, p: 0, pl: g.players.map(p => ({ id: p.id, name: p.name, score: g.opts.start, halves: 0, darts: 0, hits: 0, log: [] })) }),
+    begin: st => { st.got = 0; st.hit = 0; },
+    aim: st => st.seq[Math.min(st.i, st.seq.length - 1)],
+    dart: (st, f) => { if (hits(LIST.halve.aim(st), f)) { st.got += f.value; st.hit++; } },
+    after: st => { const s = st.pl[st.p].score; return st.hit ? s + st.got : Math.floor(s / 2); },
+    say: (st, full) => !full ? null : st.hit ? [`Plus ${st.got}.`, `Plus ${st.got}.`] : [`Halbiert! Noch ${LIST.halve.after(st)}.`, `Halved! ${LIST.halve.after(st)} left.`],
+    note: st => st.hit ? `+${st.got} Punkte` : `Halbiert auf ${LIST.halve.after(st)}`,
+    end: st => {
+      const me = st.pl[st.p]; me.score = LIST.halve.after(st); if (!st.hit) me.halves++; me.darts += 3; me.hits += st.hit; me.log.push([LIST.halve.aim(st), st.hit]);
+      st.p = (st.p + 1) % st.pl.length; if (!st.p && ++st.i >= st.seq.length) st.done = true;
+      st.got = st.hit = 0;
+    },
+    call: st => { const n = st.pl.length > 1 ? st.pl[st.p].name + ', ' : '', [d, e] = speak(LIST.halve.aim(st)); return [n + d, n + e]; },
+    show: st => {
+      const l = LIST.halve.aim(st), me = st.pl[st.p], live = me.score + (st.got || 0);
+      return { cap: 'Punkte', turn: st.got || 0, big: live, text: st.done ? '' : label(l), aim: st.done ? '' : l === 'Bull' ? '25' : l, title: st.done ? '' : label(l), name: st.pl.length > 1 ? me.name : '', sub: `Runde ${Math.min(st.i + 1, st.seq.length)} von ${st.seq.length}`,
+        stat: `${me.halves}-mal halbiert`, tiles: st.pl.length > 1 ? st.pl.map((p, i) => ({ name: p.name, big: i === st.p ? live : p.score, on: i === st.p })) : null, need: 1 };
+    },
+    result: st => {
+      const solo = st.pl.length === 1, best = Math.max(...st.pl.map(p => p.score)), win = st.pl.filter(p => p.score === best), me = st.pl.find(p => p.id === 'me');
+      return { title: solo ? 'Halve-It fertig' : win.length > 1 ? 'Unentschieden' : `${win[0].name} gewinnt`, big: solo ? `${best} Punkte` : st.pl.map(p => p.score).join(' : '), short: me ? `${me.score} Punkte` : '',
+        rows: st.pl.flatMap(p => [...(solo ? [] : [[p.name, `${p.score} Punkte`, 1]]), ['Halbiert', `${p.halves}-mal`], ['Trefferquote', `${p.hits} von ${p.darts} (${pct(p.hits, p.darts)})`], ...p.log.map(([l, h]) => [`Ziel ${label(l)}`, h ? `${h} von 3` : 'halbiert'])]) };
+    },
+  };
+
   // Ausbullen: ein Dart pro Person, der nächste am Bull beginnt. Gleichstand = nochmals unter den Besten.
   const TIE = 2;                                       // mm, genauer misst die Kamera nicht
   const mmText = v => v == null ? 'daneben' : `${Math.round(v)} mm`;
@@ -240,13 +318,14 @@ const Modes = (() => {
         const pick = pickAt(ti); i.aims.push(pick || M.aim(st)); i.free.push(!pick && !!M.free && M.free(st)); st.n++; M.dart(st, field(d), d);
       }
       i.over = st.over || st.n >= 3;
-      if (i.over && M.note) i.note = M.note(st);
+      if ((i.over || t.closed) && M.note) i.note = M.note(st);
       if (M.say) i.say = M.say(st, i.over || t.closed);
+      i.got = st.got || 0;
       if (t.closed) { M.end(st); if (!st.done) begin(); }
     });
     const l = game.turns.length, open = l && !game.turns[l - 1].closed; st.pick = st.done || st.over ? '' : pickAt(open ? l - 1 : l);
     return { st, info, done: st.done, n: st.done ? 0 : st.n, show: M.show(st), result: M.result(st) };
   }
 
-  return { LIST, OUT, route, choices, parse, replay };
+  return { LIST, OUT, HALVE, label, speak, typeOf, hits, route, choices, parse, replay };
 })();

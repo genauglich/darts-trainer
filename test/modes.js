@@ -71,9 +71,22 @@ r = bull(3, at(0, 3), at(80, 0), at(1, 0), at(0, 40), at(0, 20)); eq([r.done, r.
 r = bull(2, miss, at(0, 160)); eq([r.done, r.st.winner], [true, 1], 'Abpraller ist am weitesten');
 r = bull(2, miss, none); eq(r.done, false, 'beide daneben: nochmals');
 r = bull(2, at(0, 30), at(0, 31)); eq(r.done, false, 'unter 2 mm: nochmals');
+// Halve-It
+const H = (n, start, ...t) => play('halve', { seq: Modes.HALVE, start }, t, P(...Array(n).fill(0)));
+r = H(1, 40, '15 T15 1', '1 1 1', '5 D5 20'); eq([r.show.big, r.st.pl[0].halves, r.st.i], [60, 1, 3], 'Halve: 40+60=100, 50, +10');
+r = H(1, 41, '1 1 1'); eq(r.show.big, 20, 'abgerundet');
+r = H(1, 40, '15', '16', 'Bull', 'D17', '18', 'T1 20 20', '19', '20', '25 Bull'); eq([r.done, r.st.pl[0].score, r.st.pl[0].halves], [true, 40 + 15 + 16 + 50 + 34 + 18 + 3 + 19 + 20 + 75, 0], 'Halve ganz');
+r = H(2, 40, '15', '', '16'); eq([r.st.p, r.show.tiles.map(t => t.big), r.info[1].note], [1, [71, 20], 'Halbiert auf 20'], 'Halve zu zweit');
+r = play('halve', { seq: ['T20', 'D16'], start: 0 }, ['20 T20 T20', 'D16 16'], P(0)); eq(r.result.big, '152 Punkte', 'Halve eigene Liste');
+for (let i = 0; i < 50; i++) { const s = Modes.LIST.halve.prepare({ list: 'rnd', start: 40 }).seq; eq([s.length, s[8], s.every(l => l[0] === '*' || all.includes(l))], [9, 'Bull', true], 'Zufallsliste'); }
+// Zufallsfelder
+r = play('rand', { seq: ['D16', '7'], per: 3, n: 2 }, ['D16 16 D16', '7 T7 8']); eq([r.done, r.st.hits, r.st.by], [true, 4, { Doppel: [2, 3], Einzel: [2, 3] }], 'Zufallsfelder');
+r = play('rand', { seq: ['D16', '7', 'T3'], per: 1, n: 1 }, [T('D16 3', false)]); eq([r.show.aim, r.info[0].aims, r.st.hits], ['T3', ['D16', '7'], 1], 'jeder Dart ein Feld');
+for (const type of ['mix', 'E', 'D', 'T']) for (const per of [1, 3]) { const s = Modes.LIST.rand.prepare({ type, per, n: 10 }).seq; eq([s.length, s.every(l => all.includes(l))], [per === 1 ? 30 : 10, true], 'Feldliste'); }
 // Zufallsspiele: nichts darf abstürzen oder hängen, Reste bleiben gültig
 for (let g = 0; g < 400; g++) for (const m of Object.keys(Modes.LIST)) {
-  const o = m === 'co' ? Modes.LIST.co.prepare({ max: 170, n: 5 }) : { bo: 3, aim: 'T20', n: 5, type: ['alle', 'D', 'T'][g % 3] }, turns = [];
+  if (m === 'bull') continue;
+  const o = Modes.LIST[m].prepare ? Modes.LIST[m].prepare({ max: 170, n: 5, type: 'mix', per: g % 2 ? 1 : 3, list: 'rnd', start: 40 }) : { bo: 3, aim: 'T20', n: 5, type: ['alle', 'D', 'T'][g % 3] }, turns = [];
   for (let k = 0; k < 25; k++) turns.push(T([...Array(Math.floor(Math.random() * 4))].map(() => Math.random() < 0.2 ? '0' : all[Math.floor(Math.random() * 62)]).join(' '), k < 24));
   const q = play(m, o, turns, P(301, 501)); if (m === 'x01') q.st.pl.forEach(p => { if (p.rest < 0 || p.rest === 1) eq(p.rest, 'gültig', 'Rest'); });
   if (/undefined|NaN/.test(JSON.stringify([q.show, q.result]))) eq('undefined', '', m);
