@@ -10,6 +10,8 @@ const Home = (() => {
 
   const segment = (vals, value, pick) => box('seg', ...vals.map(([v, t]) => { const b = el('button', 'btn', t, () => pick(v)); b.setAttribute('aria-pressed', v === value); return b; }));
 
+  const segmentWrap = (...a) => { const s = segment(...a); s.classList.add('wrap'); return s; };
+
   function open(m) {
     mode = m; edit = null;
     opts = { ...Object.fromEntries(Modes.LIST[m].opts.map(o => [o.key, o.def])), ...get('opts.' + m, {}) };
@@ -23,7 +25,18 @@ const Home = (() => {
   function start() {
     store();
     const M = Modes.LIST[mode], o = M.prepare ? M.prepare(opts) : { ...opts };
-    begin(mode, o, mode === 'x01' ? sel.map(id => ({ ...players.find(p => p.id === id) })) : [{ ...players.find(p => p.id === 'me') }]);
+    if (!many()) return begin(mode, o, [{ ...players.find(p => p.id === 'me') }]);
+    const pl = sel.map(id => ({ ...players.find(p => p.id === id) })), i = sel.indexOf(opts.first);
+    if (pl.length > 1 && opts.first === 'bull') return begin('bull', { next: { mode, opts: o } }, pl);
+    begin(mode, o, turnTo(pl, i));
+  }
+  const many = () => mode === 'x01';                   // Modi mit mehreren Spielern
+  const turnTo = (pl, i) => i > 0 ? [...pl.slice(i), ...pl.slice(0, i)] : pl;   // Person i beginnt
+  let bullT;
+  function afterBull(i) {                              // Ausbullen fertig oder übersprungen: Spiel starten
+    clearTimeout(bullT);
+    const g = PL.game; if (!g || g.mode !== 'bull') return;
+    const { mode: m, opts: o } = g.opts.next, pl = turnTo(g.players, i); stopPlay(); begin(m, o, pl);
   }
   function begin(m, o, pl) { shown = null; startPlay({ id: Date.now(), at: new Date().toISOString(), mode: m, opts: o, players: pl, turns: [] }); }
   function again() {
@@ -50,7 +63,7 @@ const Home = (() => {
 
   function setup() {
     const M = Modes.LIST[mode], kids = [el('h2', '', M.name), el('p', 'about', M.about)];
-    if (mode === 'x01') {
+    if (many()) {
       kids.push(el('h3', '', 'Wer spielt?'));
       for (const p of players) {
         const on = sel.indexOf(p.id);
@@ -62,8 +75,16 @@ const Home = (() => {
         b.setAttribute('aria-pressed', on >= 0);
         const e = el('button', 'btn pen', '✎', () => { edit = p.id; show(); }); e.setAttribute('aria-label', p.name + ' umbenennen');
         kids.push(box('prow', b, segment([[301, '301'], [501, '501']], p.start, v => { p.start = v; show(); }), e));
+        if (on < 0) continue;
+        const d = el('button', 'btn', p.dbl === false ? 'Single Out' : 'Double Out', () => { p.dbl = p.dbl === false; show(); }); d.setAttribute('aria-pressed', p.dbl !== false);
+        kids.push(box('psub', d, segment(['T20', 'T19', 'T18', 'T17'].map(a => [a, a]), p.aim || 'T20', v => { p.aim = v; show(); })));
       }
       kids.push(edit === 'new' ? nameRow(null) : el('button', 'btn', '+ Spieler', () => { edit = 'new'; show(); }));
+    }
+    if (many()) kids.push(el('p', 'about small', 'Single Out = jedes Feld darf das Spiel beenden, antippen zum Wechseln. T20 bis T17 = dein Ziel beim Punktesammeln.'));
+    if (many() && sel.length > 1) {
+      const f = opts.first === 'bull' || sel.includes(opts.first) ? opts.first : sel[0];
+      kids.push(el('h3', '', 'Wer beginnt?'), segmentWrap([['bull', 'Ausbullen'], ...sel.map(id => [id, players.find(p => p.id === id).name])], f, v => { opts.first = v; show(); }));
     }
     for (const o of M.opts) if (!o.multi || sel.length > 1) kids.push(el('h3', '', o.label), segment(o.vals, opts[o.key], v => { opts[o.key] = v; show(); }));
     const cam = el('p', 'about'); cam.id = 'setupCam'; kids.push(cam);
@@ -118,13 +139,26 @@ const Home = (() => {
         m ? segment([[false, 'Auf der Scheibe'], [true, 'Rund ums Ziel']], around, v => { around = v; fill(); }) : null, cv,
         m ? box('rows', row('Ziel getroffen', `${m.hits} von ${m.n}`), row('Im Schnitt neben dem Ziel', `${Math.round(m.off)} mm`), row('Deine Mitte liegt', Stats.drift(m)), row('Streuung um deine Mitte', `${Math.round(m.spread)} mm`)) : null,
         el('p', 'about small', [around ? 'Alle Ziele übereinandergelegt, das Ziel ist in der Mitte.' : '', 'Grün = Ziel getroffen.', m ? 'Weisses Kreuz = deine Mitte' + (m.n >= 5 ? ', in der Ellipse liegen rund zwei Drittel der Darts.' : '.') : 'Für die Streuung braucht es mindestens 3 Darts auf ein Ziel.',
-          Stats.GUESS.includes(g.mode) ? 'Dein Ziel ist hier geschätzt: das nächste von T20, T19, T18 oder der Checkout-Weg.' : '', blind ? `${blind} ${blind === 1 ? 'Dart' : 'Darts'} ohne Position (Abpraller oder eingetippt).` : ''].filter(Boolean).join(' '))].filter(Boolean));
+          Stats.GUESS.includes(g.mode) ? 'Als Ziel gilt dein Standard-Ziel, beim Checkout der empfohlene Weg. Liegt eine Aufnahme klar um ein anderes Triple, gilt dieses.' : '', blind ? `${blind} ${blind === 1 ? 'Dart' : 'Darts'} ohne Position (Abpraller oder eingetippt).` : ''].filter(Boolean).join(' '))].filter(Boolean));
     };
     fill();
     return root;
   }
 
+  function bullResult() {
+    const g = PL.game, st = PL.view.st, done = PL.view.done, r = PL.view.result;
+    const rows = box('rows', ...r.rows.map(([a, b]) => box('rrow', el('span', '', a), el('b', '', b))));
+    if (done) {
+      clearTimeout(bullT); bullT = setTimeout(() => { if (PL.on && PL.game === g && resultDue()) afterBull(st.winner); }, 6000);
+      return [el('h2', '', r.title), el('div', 'rbig', r.big), rows, el('p', 'about', 'Es geht gleich von selbst los.'), el('button', 'btn primary', 'Los', () => afterBull(st.winner)),
+        el('button', 'link', 'Dart korrigieren', () => { clearTimeout(bullT); PL.fix = true; shown = null; renderPlay(); })];
+    }
+    return [el('h2', '', 'Ausbullen'), rows, el('h3', '', 'Überspringen: Wer beginnt?'), segmentWrap(g.players.map((p, i) => [i, p.name]), -1, afterBull),
+      box('row2 stick', el('button', 'btn', 'Beenden', stopPlay), el('button', 'btn primary', 'Weiter ausbullen', () => { PL.paused = false; shown = null; renderPlay(); }))];
+  }
+
   function result() {
+    if (PL.game.mode === 'bull') return bullResult();
     const r = PL.view.result, done = PL.view.done;
     return [el('h2', '', done ? r.title : 'Zwischenstand'), el('div', 'rbig', r.big),
       hitMap(),

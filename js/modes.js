@@ -19,12 +19,43 @@ const Modes = (() => {
   const TWO = { 110: ['T20', 'Bull'], 107: ['T19', 'Bull'], 104: ['T18', 'Bull'], 101: ['T17', 'Bull'] };
 
   // Weg zum Auschecken mit höchstens n Darts, sonst null
-  function route(rest, n = 3) {
+  function route(rest, n = 3, dbl = true) {
+    if (!dbl) return single(rest, n);
     if (n === 1 && rest === 50) return ['Bull'];
     if (n === 2 && TWO[rest]) return TWO[rest];
     return OUT[rest] && OUT[rest].length <= n ? OUT[rest] : null;
   }
-  const nextAim = (rest, n) => (route(rest, n) || OUT[rest] || ['T20'])[0];
+  const nextAim = (rest, n, dbl, score) => (route(rest, n, dbl) || (dbl !== false && OUT[rest]) || [score || 'T20'])[0];
+
+  // Ohne Double Out: so wenige Darts wie möglich, dabei lieber grosse Felder
+  const COST = [['25', 25, 2], ['Bull', 50, 4]], memo = {};
+  for (let i = 20; i; i--) COST.push(['' + i, i, 1], ['D' + i, 2 * i, 3], ['T' + i, 3 * i, 3.2]);
+  function single(rest, n) {
+    if (rest < 1 || n < 1 || rest > 60 * n) return null;
+    const key = rest + '/' + n; if (key in memo) return memo[key];
+    for (let k = 1; k <= n; k++) { const w = exact(rest, k); if (w) return (memo[key] = w.way); }
+    return (memo[key] = null);
+  }
+  const part = {};
+  function exact(rest, k) {                            // günstigster Weg mit genau k Darts
+    const key = rest + ':' + k; if (key in part) return part[key];
+    let top = null;
+    for (const [l, v, c] of COST) {
+      if (k === 1 ? v !== rest : v >= rest) continue;
+      const next = k > 1 ? exact(rest - v, k - 1) : { way: [], cost: 0 }; if (!next) continue;
+      const cost = c + next.cost - v / 1000 * k;       // gleich gut: zuerst die grosse Zahl
+      if (!top || cost < top.cost) top = { way: [l, ...next.way], cost };
+    }
+    return (part[key] = top);
+  }
+  // Womit kann man hier sinnvoll beginnen? Für «Ziel ändern»
+  function choices(rest, n, dbl, score) {
+    const w = route(rest, n, dbl), big = ['T20', 'T19', 'T18', 'T17', 'T16', 'T15'];
+    if (!w) return [...new Set([score || 'T20', ...big, 'Bull'])];
+    const ok = l => { const v = parse(l), r = rest - v.value; return r === 0 ? v.mult === 2 || !dbl : r > 0 && n > 1 && !!route(r, n - 1, dbl); };
+    const rest2 = [...big, 'Bull', '20', '19', '18', '17', '16', '15', '14', '13', '12', '11', '10', '9', '8', '7', '6', '5', '4', '3', '2', '1', '25', ...Array.from({ length: 20 }, (_, i) => 'D' + (20 - i))].filter(ok);
+    return [...new Set([w[0], ...rest2.filter(l => l[0] === 'D' && rest - parse(l).value === 0), ...rest2])].slice(0, 8);
+  }
 
   function parse(label) {
     if (label === 'Bull') return { label, num: 25, mult: 2, value: 50 };
@@ -40,23 +71,30 @@ const Modes = (() => {
   // Ein Dart auf einen Rest: st.rest, st.from (Rest zu Beginn der Aufnahme), st.res = go | bust | out
   function down(st, f) {
     const r = st.rest - f.value;
-    if (r === 0 && f.mult === 2) { st.rest = 0; st.res = 'out'; st.over = true; }
-    else if (r < 2) { st.rest = st.from; st.res = 'bust'; st.over = true; }
+    if (r === 0 && (f.mult === 2 || st.dbl === false)) { st.rest = 0; st.res = 'out'; st.over = true; }
+    else if (r < (st.dbl === false ? 1 : 2)) { st.rest = st.from; st.res = 'bust'; st.over = true; }
     else st.rest = r;
   }
   const start = (st, rest) => { st.rest = st.from = rest; st.res = 'go'; };
   const used = st => st.over ? st.n : 3;               // nicht erfasste Darts zählen als daneben
-  const way = st => st.over ? '' : (route(st.rest, 3 - st.n) || []).join(' ');
+  const way = st => {
+    if (st.over) return '';
+    if (st.pick) { const v = parse(st.pick), r = st.rest - v.value, w = r > 0 ? route(r, 2 - st.n, st.dbl) : []; if (route(st.rest, 3 - st.n, st.dbl)) return [st.pick, ...(w || [])].join(' '); }
+    return (route(st.rest, 3 - st.n, st.dbl) || []).join(' ');
+  };
+  // Abstand zum Bull in mm, null = nicht in der Scheibe
+  const toBull = (f, d) => d && d.bounce ? null : d && d.x != null ? Math.hypot(d.x, d.y) : f.label === 'Bull' ? 0 : f.label === '25' ? 11 : f.num ? 100 : null;
 
   const outcome = (st, win) => st.res === 'bust' ? ['Überworfen.', 'Bust.'] : st.res === 'out' ? win || ['Ausgecheckt!', 'Game shot!'] : null;
 
   const LIST = {
     x01: {
-      name: '501', about: 'Herunterspielen und mit einem Doppel auschecken. Allein oder mit bis zu 4 Spielern.', opts: [
+      name: '501', about: 'Herunterspielen und auschecken. Allein oder mit bis zu 4 Spielern.', opts: [
         { key: 'bo', label: 'Legs', def: 1, vals: [[1, '1 Leg'], [3, 'Best of 3'], [5, 'Best of 5']], multi: true }],
       init: g => { const pl = g.players.map(p => ({ ...p, rest: p.start, legs: 0, points: 0, darts: 0, best: 0, high: 0 })); return { pl, p: 0, first: 0, need: pl.length > 1 ? Math.ceil(g.opts.bo / 2) : 1 }; },
-      begin: st => start(st, st.pl[st.p].rest),
-      aim: st => nextAim(st.rest, 3 - st.n),
+      begin: st => { start(st, st.pl[st.p].rest); st.dbl = st.pl[st.p].dbl !== false; },
+      aim: st => nextAim(st.rest, 3 - st.n, st.dbl, st.pl[st.p].aim),
+      free: st => !route(st.rest, 3 - st.n, st.dbl),
       dart: down,
       say: st => outcome(st, st.res === 'out' && st.pl.length > 1 && st.pl[st.p].legs + 1 >= st.need ? [`Spiel und Sieg für ${st.pl[st.p].name}!`, 'Game shot, and the match!'] : null),
       note: st => st.res === 'bust' ? 'Überworfen' : st.res === 'out' ? (st.pl.length === 1 ? 'Ausgecheckt!' : st.pl[st.p].legs + 1 >= st.need ? `Sieg für ${st.pl[st.p].name}` : `Leg für ${st.pl[st.p].name}`) : '',
@@ -71,7 +109,7 @@ const Modes = (() => {
       },
       show: st => {
         const me = st.pl[st.p];
-        return { big: st.rest, text: way(st), aim: way(st) ? nextAim(st.rest, 3 - st.n) : '', name: st.pl.length > 1 ? me.name : '',
+        return { cap: 'Rest', big: st.rest, text: way(st), aim: st.pick || (way(st) ? nextAim(st.rest, 3 - st.n, st.dbl) : ''), goal: st.pick || LIST.x01.aim(st), name: st.pl.length > 1 ? me.name : '',
           stat: `Schnitt ${avg(me.points, me.darts)} · ${me.darts} Darts`, tiles: st.pl.length > 1 ? st.pl.map((p, i) => ({ name: p.name, big: i === st.p ? st.rest : p.rest, legs: p.legs, on: i === st.p })) : null, need: st.need };
       },
       result: st => {
@@ -91,7 +129,7 @@ const Modes = (() => {
       aim: st => st.t,
       dart: (st, f) => { st.got += f.value; if (f.label === st.t) st.hits++; if (f.num === parse(st.t).num) st.num++; },
       end: st => { st.points += st.got; st.darts += 3; st.best = Math.max(st.best, st.got); st.got = 0; st.i++; if (st.i >= st.of) st.done = true; },
-      show: st => ({ big: st.points + (st.got || 0), text: st.t, aim: st.t, stat: `Aufnahme ${Math.min(st.i + 1, st.of)} von ${st.of} · Schnitt ${avg(st.points, st.darts)}` }),
+      show: st => ({ cap: 'Punkte', big: st.points + (st.got || 0), text: st.t, aim: st.t, stat: `Aufnahme ${Math.min(st.i + 1, st.of)} von ${st.of} · Schnitt ${avg(st.points, st.darts)}` }),
       result: st => ({ title: 'Drill fertig', big: `Schnitt ${avg(st.points, st.darts)}`, short: `Schnitt ${avg(st.points, st.darts)}`,
         rows: [['Punkte', st.points], [`${st.t} getroffen`, `${st.hits} von ${st.darts} (${pct(st.hits, st.darts)})`], [`Feld ${parse(st.t).num} insgesamt`, pct(st.num, st.darts)], ['Beste Aufnahme', st.best]] }),
     },
@@ -105,7 +143,7 @@ const Modes = (() => {
       say: st => { const v = parse(LIST.bob.aim(st)).value; return st.hits ? [`Plus ${st.hits * v}.`, `Plus ${st.hits * v}.`] : [`Minus ${v}.`, `Minus ${v}.`]; },
       note: st => { const v = parse(LIST.bob.aim(st)).value; return st.hits ? `+${st.hits * v} Punkte` : `−${v} Punkte`; },
       end: st => { const v = parse(LIST.bob.aim(st)).value; st.last = LIST.bob.aim(st); st.score += st.hits ? st.hits * v : -v; st.i++; st.hits = 0; if (st.score < 1 || st.i > 20) st.done = true; },
-      show: st => ({ big: st.score, text: st.done ? '' : LIST.bob.aim(st), aim: st.done ? '' : LIST.bob.aim(st), stat: `Runde ${Math.min(21, st.i + 1)} von 21 · ${st.all} Doppel` }),
+      show: st => ({ cap: 'Punkte', turn: null, big: st.score, text: st.done ? '' : LIST.bob.aim(st), aim: st.done ? '' : LIST.bob.aim(st), stat: `Runde ${Math.min(21, st.i + 1)} von 21 · ${st.all} Doppel` }),
       result: st => ({ title: st.score < 1 ? `Schluss bei ${st.last}` : 'Durchgespielt!', big: `${st.score} Punkte`, short: st.score < 1 ? `Schluss bei ${st.last}` : `${st.score} Punkte`,
         rows: [['Gespielte Doppel', `${st.i} von 21`], ['Doppel getroffen', `${st.all} von ${st.i * 3} (${pct(st.all, st.i * 3)})`]] }),
     },
@@ -123,7 +161,7 @@ const Modes = (() => {
       say: st => { if (st.i > 20) return ['Geschafft!', 'Finished!']; const a = LIST.clock.aim(st), f = parse(a), n = a === 'Bull' ? a : f.num, k = f.num === 25 ? 0 : f.mult - 1; return [`Weiter mit ${['', 'Doppel ', 'Tripel '][k]}${n}.`, `Next: ${['', 'double ', 'treble '][k]}${n}.`]; },
       note: st => st.i > 20 ? 'Durch!' : `Weiter mit ${LIST.clock.aim(st)}`,
       end: st => { if (st.i > 20) st.done = true; else st.darts += 3 - st.n; },
-      show: st => ({ big: st.darts, text: st.i > 20 ? '' : LIST.clock.aim(st), aim: st.i > 20 ? '' : LIST.clock.aim(st), stat: `${st.i} von 21 getroffen · Zahl oben = Darts` }),
+      show: st => ({ cap: 'Darts', turn: null, big: st.darts, text: st.i > 20 ? '' : LIST.clock.aim(st), aim: st.i > 20 ? '' : LIST.clock.aim(st), stat: `${st.i} von 21 getroffen` }),
       result: st => ({ title: 'Einmal rundherum!', big: `${st.darts} Darts`, short: st.done ? `${st.darts} Darts` : '', rows: [['Getroffen', `${st.i} von 21`], ['Trefferquote', pct(st.i, st.darts)]] }),
     },
 
@@ -141,7 +179,7 @@ const Modes = (() => {
         else if (st.v >= 3) { st.tries++; st.left = st.level; st.v = 0; }
         st.rest = st.left;
       },
-      show: st => ({ big: st.rest, text: way(st), aim: way(st) ? nextAim(st.rest, 3 - st.n) : '', stat: `Ziel ${st.level} · Aufnahme ${st.v + 1} von 3 · ${st.outs} geschafft` }),
+      show: st => ({ cap: 'Rest', big: st.rest, text: way(st), aim: way(st) ? nextAim(st.rest, 3 - st.n) : '', stat: `Ziel ${st.level} · Aufnahme ${st.v + 1} von 3 · ${st.outs} geschafft` }),
       result: st => ({ title: '121', big: st.high ? `Bis ${st.high}` : 'Noch keins', short: st.high ? `bis ${st.high}` : '', rows: [['Geschafft', `${st.outs} von ${st.tries}`], ['Nächstes Ziel', st.level]] }),
     },
 
@@ -157,32 +195,58 @@ const Modes = (() => {
       say: st => outcome(st),
       note: st => (st.res === 'out' ? 'Geschafft! ' : st.res === 'bust' ? 'Überworfen. ' : '') + `Empfohlen: ${route(st.from).join(' ')}`,
       end: st => { const ok = st.res === 'out'; if (ok) st.outs++; if (st.same) st.firsts++; st.log.push([st.from, ok]); st.i++; if (st.i >= st.seq.length) st.done = true; else st.rest = st.seq[st.i]; },
-      show: st => ({ big: st.rest, text: '', aim: '', stat: `Aufgabe ${Math.min(st.i + 1, st.seq.length)} von ${st.seq.length} · ${st.outs} geschafft` }),
+      show: st => ({ cap: 'Rest', big: st.rest, text: '', aim: '', stat: `Aufgabe ${Math.min(st.i + 1, st.seq.length)} von ${st.seq.length} · ${st.outs} geschafft` }),
       result: st => ({ title: 'Training fertig', big: `${st.outs} von ${st.i}`, short: `${st.outs} von ${st.i} geschafft`,
         rows: [['Ausgecheckt', pct(st.outs, st.i)], ['Erster Dart wie empfohlen', `${st.firsts} von ${st.i}`], ...st.log.map(([r, ok]) => [`${r}: ${route(r).join(' ')}`, ok ? '✓' : '–'])] }),
     },
   };
 
+  // Ausbullen: ein Dart pro Person, der nächste am Bull beginnt. Gleichstand = nochmals unter den Besten.
+  const TIE = 2;                                       // mm, genauer misst die Kamera nicht
+  const mmText = v => v == null ? 'daneben' : `${Math.round(v)} mm`;
+  LIST.bull = {
+    name: 'Ausbullen', about: '', opts: [],
+    init: g => ({ pl: g.players, left: g.players.map((_, i) => i), k: 0, p: 0, d: g.players.map(() => undefined), now: undefined, round: 1 }),
+    begin: st => { st.p = st.left[st.k]; st.now = undefined; },
+    aim: () => 'Bull',
+    dart: (st, f, d) => { st.now = { v: toBull(f, d), bull: f.label === 'Bull' }; st.over = true; },
+    say: (st, full) => !full ? null : !st.now || st.now.v == null ? ['Daneben.', 'Missed.'] : [`${Math.round(st.now.v)} Millimeter.`, `${Math.round(st.now.v)} millimetres.`],
+    note: st => mmText(st.now && st.now.v),
+    end: st => {
+      st.d[st.p] = st.now || { v: null }; st.k++;
+      if (st.k < st.left.length) return;
+      const v = i => st.d[i].v == null ? 1e6 : st.d[i].v, best = Math.min(...st.left.map(v)), top = st.left.find(i => v(i) === best);
+      const tied = st.left.filter(i => v(i) - best < TIE || (st.d[i].bull && st.d[top].bull));
+      if (tied.length === 1) { st.winner = tied[0]; st.done = true; return; }
+      st.left = tied; st.k = 0; st.round++; st.again = true;
+    },
+    show: st => ({ cap: 'Abstand in mm', turn: null, big: st.now ? (st.now.v == null ? '–' : Math.round(st.now.v)) : '–', text: 'Bull', aim: 'Bull', name: st.pl[st.p].name, stat: '',
+      tiles: st.pl.map((p, i) => ({ name: p.name, big: i === st.p && st.now ? mmText(st.now.v) : st.d[i] ? mmText(st.d[i].v) : '–', on: i === st.p })), need: 1, tie: st.round > 1 }),
+    result: st => ({ title: st.done ? `${st.pl[st.winner].name} beginnt` : 'Ausbullen', big: st.done ? mmText(st.d[st.winner].v) : '', short: '', rows: st.pl.map((p, i) => [p.name, st.d[i] ? mmText(st.d[i].v) + (st.d[i].bull ? ' (Bull)' : '') : '–']) }),
+  };
+
   // Alle Aufnahmen durchspielen. info[i] = { p: Spieler, aims, over, note } pro Aufnahme
   function replay(game, field = f => f) {
     const M = LIST[game.mode], st = { p: 0, ...M.init(game), n: 0, over: false, done: false }, info = [];
+    const picks = game.picks || {}, pickAt = i => picks[i + ':' + st.n] || '';   // von Hand gewählte Ziele, pro Aufnahme und Dart
     const begin = () => { st.n = 0; st.over = false; M.begin(st); };
     begin();
-    for (const t of game.turns) {
-      const i = { p: st.p, aims: [], over: false, note: '', say: null };   // say = Ansage [Deutsch, Englisch], sonst die Punkte
+    game.turns.forEach((t, ti) => {
+      const i = { p: st.p, aims: [], free: [], over: false, note: '', say: null };   // say = Ansage [Deutsch, Englisch], sonst die Punkte
       info.push(i);
-      if (st.done) continue;
+      if (st.done) return;
       for (const d of t.darts) {
         if (st.over || st.n >= 3) break;
-        i.aims.push(M.aim(st)); st.n++; M.dart(st, field(d));
+        const pick = pickAt(ti); i.aims.push(pick || M.aim(st)); i.free.push(!pick && !!M.free && M.free(st)); st.n++; M.dart(st, field(d), d);
       }
       i.over = st.over || st.n >= 3;
       if (i.over && M.note) i.note = M.note(st);
       if (M.say) i.say = M.say(st, i.over || t.closed);
       if (t.closed) { M.end(st); if (!st.done) begin(); }
-    }
+    });
+    const l = game.turns.length, open = l && !game.turns[l - 1].closed; st.pick = st.done || st.over ? '' : pickAt(open ? l - 1 : l);
     return { st, info, done: st.done, n: st.done ? 0 : st.n, show: M.show(st), result: M.result(st) };
   }
 
-  return { LIST, OUT, route, parse, replay };
+  return { LIST, OUT, route, choices, parse, replay };
 })();

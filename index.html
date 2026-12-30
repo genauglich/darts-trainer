@@ -31,12 +31,13 @@
 </header>
 
 <header class="play" id="playInfo" hidden>
-  <div class="sum" id="sum" role="status">0</div>
-  <div class="side">
-    <div class="chips"><button class="chip"></button><button class="chip"></button><button class="chip"></button></div>
-    <div class="pstat" id="playStat"></div>
+  <div class="nums">
+    <div class="num"><div class="cap" id="sumCap"></div><div class="sum" id="sum" role="status">0</div></div>
+    <div class="num turn"><div class="cap" id="turnCap"></div><div class="sum small" id="turnSum">–</div></div>
   </div>
+  <div class="chips"><button class="chip"></button><button class="chip"></button><button class="chip"></button></div>
   <div class="score" id="score" hidden></div>
+  <div class="pstat" id="playStat"></div>
 </header>
 
 <main class="stage" id="stage">
@@ -59,7 +60,8 @@
   <div class="pad" id="pad" hidden></div>
   <div class="field" id="field" role="status" hidden></div>
   <div class="dock" id="dock" hidden>
-    <div class="go" id="go" role="status"><div class="go-who" id="goWho"></div><div class="go-main" id="goMain"></div><div class="go-sub" id="goSub"></div></div>
+    <div class="go" id="go" role="status"><div class="go-who" id="goWho"></div><div class="go-main" id="goMain"></div><div class="go-sub" id="goSub"></div><span class="edit" id="aimEdit" hidden>Ziel ändern</span></div>
+    <div class="askbox" id="aimBox" hidden><div>Worauf zielst du mit diesem Dart?</div><div class="opts" id="aimOpts"></div></div>
     <div class="askbox" id="ask" hidden><div id="askText"></div><div class="opts" id="askOpts"></div></div>
     <button class="btn primary" id="btnEmpty" hidden>Scheibe ist leer</button>
   </div>

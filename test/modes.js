@@ -50,6 +50,27 @@ r = play('c121', {}, ['20 20 20', T('19', false)]); eq([r.show.big, r.show.text]
 // Checkout-Trainer
 r = play('co', { seq: [100, 41] }, ['T20 D20', '1 20 D20']); eq([r.done, r.st.outs, r.st.firsts, r.info[0].note], [true, 1, 1, 'Geschafft! Empfohlen: T20 D20'], 'Checkout-Trainer');
 for (const max of [80, 120, 170]) { const s = Modes.LIST.co.prepare({ max, n: 20 }).seq; eq(s.length === 20 && s.every(x => x >= 40 && x <= max && route(x)), true, 'Aufgaben'); }
+// Ohne Double Out: Wege gehen auf, nichts Mögliches fehlt
+const can1 = (r, k) => vals.includes(r) || (k > 1 && vals.some(v => r - v > 0 && can1(r - v, k - 1)));
+for (let r = 1; r <= 181; r++) for (let k = 1; k <= 3; k++) { const w = route(r, k, false); eq(!!w, can1(r, k), `Single-Weg ${r} mit ${k}`); if (w) eq(w.reduce((s, l) => s + parse(l).value, 0), r, 'Single-Summe ' + r); }
+eq([route(20, 3, false), route(26, 3, false), route(60, 3, false)], [['20'], ['D13'], ['T20']], 'Single-Wege');
+const Q = [{ id: 'me', name: 'A', start: 41, dbl: false }, { id: 'p', name: 'B', start: 41, aim: 'T19' }];
+r = play('x01', { bo: 1 }, ['20 20 1'], Q); eq([r.done, r.st.winner], [true, 0], 'Single Out checkt mit 1');
+r = play('x01', { bo: 1 }, ['20 20', '20 20 1'], Q); eq([r.show.tiles.map(t => t.big), r.info[1].note], [[1, 41], 'Überworfen'], 'Rest 1 gilt nur ohne Double Out');
+r = play('x01', { bo: 1 }, ['20'], [Q[1], Q[0]].map(p => ({ ...p, start: 501 }))); eq([r.info[0].aims, r.info[0].free], [['T19'], [true]], 'Eigenes Ziel');
+// Ziel von Hand: 40 über 20 D10
+r = Modes.replay({ mode: 'x01', opts: { bo: 1 }, players: P(40), turns: [], picks: { '0:0': '20' } }); eq([r.show.aim, r.show.text], ['20', '20 D10'], 'Ziel gewählt');
+r = Modes.replay({ mode: 'x01', opts: { bo: 1 }, players: P(40), turns: [T('20', false)], picks: { '0:0': '20' } }); eq([r.info[0].aims, r.info[0].free, r.show.aim], [['20'], [false], 'D10'], 'danach normal weiter');
+for (let x = 2; x <= 170; x++) for (const d of [true, false]) for (const k of [1, 2, 3]) for (const l of Modes.choices(x, k, d, 'T20')) if (route(x, k, d)) { const v = parse(l), q = x - v.value; eq(q === 0 ? v.mult === 2 || !d : !!route(q, k - 1, d), true, `Auswahl ${x} ${l}`); }
+// Ausbullen
+const at = (x, y) => ({ closed: true, darts: [{ f: parse(Math.hypot(x, y) < 6.35 ? 'Bull' : Math.hypot(x, y) < 16 ? '25' : '20'), x, y }] }), miss = { closed: true, darts: [{ f: parse('0'), bounce: true }] }, none = { closed: true, darts: [] };
+const bull = (n, ...t) => Modes.replay({ mode: 'bull', opts: {}, players: P(...Array(n).fill(501)), turns: t }, d => d.f);
+r = bull(3, at(0, 30), at(10, 0), at(0, -50)); eq([r.done, r.st.winner, r.result.rows.map(x => x[1])], [true, 1, ['30 mm', '10 mm', '50 mm']], 'Ausbullen');
+r = bull(2, at(0, 5), at(1, 0)); eq([r.done, r.show.tie, r.show.name], [false, true, 'S0'], 'Beide im Bull: nochmals');
+r = bull(3, at(0, 3), at(80, 0), at(1, 0), at(0, 40), at(0, 20)); eq([r.done, r.st.winner], [true, 2], 'Stechen nur unter den Besten');
+r = bull(2, miss, at(0, 160)); eq([r.done, r.st.winner], [true, 1], 'Abpraller ist am weitesten');
+r = bull(2, miss, none); eq(r.done, false, 'beide daneben: nochmals');
+r = bull(2, at(0, 30), at(0, 31)); eq(r.done, false, 'unter 2 mm: nochmals');
 // Zufallsspiele: nichts darf abstürzen oder hängen, Reste bleiben gültig
 for (let g = 0; g < 400; g++) for (const m of Object.keys(Modes.LIST)) {
   const o = m === 'co' ? Modes.LIST.co.prepare({ max: 170, n: 5 }) : { bo: 3, aim: 'T20', n: 5, type: ['alle', 'D', 'T'][g % 3] }, turns = [];

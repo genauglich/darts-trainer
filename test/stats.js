@@ -18,4 +18,10 @@ q = S('x01', [at('D6')], ['D16']); ok(q.darts[0].aim === null, 'klar woanders hi
 q = S('drill', [at('T19')], ['T20']); ok(q.darts[0].aim === 'T20' && !q.darts[0].hit, 'Drill: Ziel fest');
 q = S('clock', [at('T7'), at('D7')], ['7', '7']); ok(q.darts.every(d => d.hit), 'Clock: jedes 7er-Feld zählt');
 ok(Stats.measure(q.darts) === null, 'zu wenige Darts');
+// Ganze Aufnahme um ein anderes Triple; Checkout-Weg bleibt
+const near = (l, dx, dy) => { const [x, y] = Stats.center(l); return { x: x + dx, y: y + dy }; }, A = (ds, aims, free) => Stats.aimsOf('x01', ds, { aims, free }).join();
+ok(A([near('T19', 12, 5), near('T19', -15, 20), near('T19', 5, -25)], ['T20', 'T20', 'T20'], [true, true, true]) === 'T19,T19,T19', 'klar um T19');
+ok(A([near('T20', 30, 5), near('T20', -25, 10), near('T20', 5, -25)], ['T20', 'T20', 'T20'], [true, true, true]) === 'T20,T20,T20', 'gestreut um T20');
+ok(A([near('T20', 5, 5), near('T19', 3, 3)], ['T20', 'T20'], [true, true]) === 'T20,', 'ein Dart woanders');
+ok(A([near('D16', 5, 5)], ['D16'], [false]) === 'D16', 'Checkout');
 print(bad ? bad + ' falsch' : `Alle ${n} Prüfungen ok`);

@@ -11,18 +11,30 @@ const Stats = (() => {
     return Board.polar(r, Board.ORDER.indexOf(f.num) * 18);
   }
 
+  // Worauf wurde gezielt? Beim Punktesammeln gilt das Standard-Ziel, ausser die Darts liegen klar um ein anderes Triple.
+  // Beim Checkout gilt der empfohlene (oder angetippte) Weg.
+  const TRIPLES = ['T20', 'T19', 'T18', 'T17', 'T16', 'T15'];
+  function aimsOf(mode, darts, info) {
+    const aims = darts.map((_, k) => info.aims[k] || null);
+    if (!GUESS.includes(mode)) return aims;
+    const pos = d => [d.x, d.y], free = darts.map((d, k) => !d.bounce && d.x != null && !!aims[k] && (info.free ? !!info.free[k] : aims[k] === 'T20')), on = darts.filter((_, k) => free[k]);
+    if (on.length) {
+      const far = l => on.reduce((s, d) => s + dist(pos(d), center(l)), 0) / on.length, std = aims[free.indexOf(true)];
+      const top = TRIPLES.map(l => [far(l), l]).sort((a, b) => a[0] - b[0])[0];
+      if (top[1] !== std && top[0] < 0.5 * far(std) && top[0] < (on.length > 1 ? 45 : 20)) aims.forEach((_, k) => { if (free[k]) aims[k] = top[1]; });
+    }
+    return aims.map((a, k) => { const d = darts[k]; return a && d.x != null && !d.bounce && dist(pos(d), center(a)) > 80 ? null : a; });   // offensichtlich auf etwas anderes gezielt
+  }
+
   // Alle Darts einer Person: { x, y, aim, dx, dy, hit }, aim = null wenn unklar. blind = ohne Position (eingetippt, Abpraller)
   function collect(game, info, player) {
     const out = []; let blind = 0;
     game.turns.forEach((t, i) => {
       if (!info[i] || info[i].p !== player) return;
+      const aims = aimsOf(game.mode, t.darts, info[i]);
       t.darts.forEach((d, k) => {
         if (d.bounce || d.x == null) { blind++; return; }
-        let aim = info[i].aims[k] || null;
-        if (aim && GUESS.includes(game.mode)) {
-          if (aim === 'T20') aim = ['T20', 'T19', 'T18'].sort((a, b) => dist([d.x, d.y], center(a)) - dist([d.x, d.y], center(b)))[0];
-          if (dist([d.x, d.y], center(aim)) > 80) aim = null;   // offensichtlich auf etwas anderes gezielt
-        }
+        const aim = aims[k];
         const c = aim && center(aim), s = Board.score(d.x, d.y), a = aim && Modes.parse(aim);
         out.push({ x: d.x, y: d.y, aim, dx: c ? d.x - c[0] : null, dy: c ? d.y - c[1] : null, hit: !!a && s.num === a.num && (a.mult === 1 || s.mult === a.mult) });
       });
@@ -82,5 +94,5 @@ const Stats = (() => {
     g.fillStyle = '#a3abbd'; for (let k = 1; k <= 4; k++) g.fillText(k * step + (k === 4 ? ' mm' : ''), c, c + (k * step - step * 0.2) * s);
   }
 
-  return { center, collect, measure, drift, drawMap, drawAround, GUESS };
+  return { center, aimsOf, collect, measure, drift, drawMap, drawAround, GUESS };
 })();

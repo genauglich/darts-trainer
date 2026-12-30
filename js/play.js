@@ -14,7 +14,7 @@ function turnFull() { return !!PL.turn && (PL.turn.darts.length >= 3 || (!!PL.ga
 const gameOver = () => !!PL.game && PL.view.done;
 const resultDue = () => gameOver() && !PL.fix && !PL.drag && !(PL.turn && PL.turn.darts.some(d => d.ask));
 function saveGame() {
-  const g = PL.game; if (!g || !g.turns.length) return;
+  const g = PL.game; if (!g || !g.turns.length || g.mode === 'bull') return;
   if (PL.view.done) localStorage.removeItem('darts.game');
   else try { localStorage.setItem('darts.game', JSON.stringify(g)); } catch { /* voll */ }
   const { title, big, rows } = PL.view.result, short = PL.view.done || g.mode === 'c121' ? PL.view.result.short : '';
@@ -35,7 +35,7 @@ function switchCam(cam) {
 }
 
 function startPlay(game) {
-  Object.assign(PL, { on: true, game: game || null, paused: false, fix: false, pad: false, padOnce: false, mult: '', anyway: false, addOld: false, session: new Date().toISOString(), state: 'start', empty: null, ref: null, turn: null, sel: null, drag: null, last: null,
+  Object.assign(PL, { on: true, game: game || null, paused: false, fix: false, pick: false, pad: false, padOnce: false, mult: '', anyway: false, addOld: false, session: new Date().toISOString(), state: 'start', empty: null, ref: null, turn: null, sel: null, drag: null, last: null,
     quiet: 0, since: 0, visible: 0, wait: false, resync: false, masks: [], old: null, fixH: null, pushed: 0, blocked: 0, frames: [], flash: '', points: 0, turns: 0, error: '' });
   if (game) PL.turn = lastOf(game.turns) || null;
   recount(); switchCam(S.source === 'camera' && !!activeCalib());
@@ -194,7 +194,7 @@ function analyse() {
   news.sort((a, b) => b.sure - a.sure).slice(0, 3 - PL.turn.darts.length).forEach(b => {
     PL.visible++; PL.masks.push(b.mask);
     if (turnFull()) return;
-    const low = b.sure < 0.65 || news.length > 1, ask = Detect.doubt(b, news.length > 1);
+    const low = b.sure < 0.65 || news.length > 1, ask = PL.game && PL.game.mode === 'bull' ? null : Detect.doubt(b, news.length > 1);
     PL.turn.darts.push({ x: b.x, y: b.y, auto: { x: b.x, y: b.y, sure: b.sure }, ask, low });
     recount();
   });
@@ -205,7 +205,7 @@ function analyse() {
   saveTurn();
   Sound.dart(PL.turn.darts.some(d => d.ask)); clearTimeout(PL.callT); PL.callT = setTimeout(callTurn, 350);
   PL.state = PL.wait ? 'pull' : 'ready';
-  PL.flash = field(PL.turn.darts[PL.turn.darts.length - 1]).label;   // kurz gross zeigen, was erkannt wurde
+  PL.flash = PL.game && PL.game.mode === 'bull' ? lastOf(PL.view.info).note : field(PL.turn.darts[PL.turn.darts.length - 1]).label;   // kurz gross zeigen, was erkannt wurde
   clearTimeout(PL.flashT); PL.flashT = setTimeout(() => { PL.flash = ''; renderPlay(); }, 1200);
   renderPlay();
 }
@@ -247,12 +247,12 @@ function callTurn(force) {
 }
 function saveTurn() {
   const t = PL.turn; if (!t) return;
-  const c = PL.manual ? null : S.calib, g = PL.game, info = g ? lastOf(PL.view.info) : null;
+  const c = PL.manual ? null : S.calib, g = PL.game, info = g ? lastOf(PL.view.info) : null, aims = info ? Stats.aimsOf(g.mode, t.darts, info) : [];
   saveGame();
   const rec = {
     id: t.id, at: t.at, session: t.session, mode: g ? g.mode : 'frei', game: g ? g.id : null, player: g ? g.players[info.p].id : 'me', closed: t.closed, total: total(t), size: size(),
     calib: c && { pts: c.pts, extra: c.extra || [] },   // Lage der Scheibe im Bild (0..1), damit lassen sich mm in Bildpunkte umrechnen
-    darts: t.darts.map((d, i) => ({ aim: info ? info.aims[i] || null : null, x: d.bounce || d.x == null ? null : d.x, y: d.bounce || d.y == null ? null : d.y, field: field(d).label, value: field(d).value,
+    darts: t.darts.map((d, i) => ({ aim: aims[i] || null, x: d.bounce || d.x == null ? null : d.x, y: d.bounce || d.y == null ? null : d.y, field: field(d).label, value: field(d).value,
       source: d.bounce ? 'abpraller' : !d.auto ? 'hand' : d.edited ? 'korrigiert' : 'erkannt', auto: d.auto || null, open: !!d.ask })),
   };
   Store.put('turns', rec).then(() => { PL.error = ''; }).catch(() => { PL.error = 'Speichern ging nicht. Ist der Speicher voll?'; renderPlay(); });
@@ -344,9 +344,18 @@ function playMove(x, y) {
 }
 function playUp() { PL.drag = null; changedByHand(); }
 
+// 501: Ziel für den nächsten Dart ändern
+const canPick = () => !!PL.game && PL.game.mode === 'x01' && !gameOver() && !turnOpenFull();
+function openPick() { PL.pick = true; renderPlay(); }
+function setPick(label) {
+  const g = PL.game, l = g.turns.length, open = l && !g.turns[l - 1].closed;
+  g.picks = { ...g.picks, [`${open ? l - 1 : l}:${open ? PL.turn.darts.length : 0}`]: label };
+  PL.pick = false; recount(); saveGame(); renderPlay();
+}
+
 function initPlay() {
   $('btnPlay').onclick = () => { S.view = 'home'; S.front = false; S.tap = null; render(); };
-  $('btnEnd').onclick = () => { if (PL.game && PL.game.turns.length && !gameOver()) { PL.paused = true; renderPlay(); } else stopPlay(); };
+  $('btnEnd').onclick = () => { if (PL.game && (PL.game.turns.length || PL.game.mode === 'bull') && !gameOver()) { PL.paused = true; renderPlay(); } else stopPlay(); };
   $('btnPad').onclick = () => { PL.pad = !PL.pad; PL.padOnce = false; renderPlay(); };
   $('btnBounce').onclick = () => {
     if (PL.sel != null) { PL.turn.darts.splice(PL.sel, 1); PL.sel = null; }
@@ -367,7 +376,7 @@ function initPlay() {
     Object.assign(PL, { empty: null, visible: 0, wait: false, resync: false, blocked: 0, masks: [], quiet: 0, since: 0, state: 'start' });
     renderPlay();
   };
-  $('go').onclick = () => { if (!PL.manual && (PL.state === 'pull' || PL.state === 'blocked')) $('btnNext').onclick(); };
+  $('go').onclick = () => { if (PL.state === 'ready' && canPick()) return openPick(); if (!PL.manual && (PL.state === 'pull' || PL.state === 'blocked')) $('btnNext').onclick(); };
   $('btnEmpty').onclick = () => {
     if (S.source !== 'camera') return startCamera(false);
     Object.assign(PL, { anyway: true, gone: false, since: 0, quiet: 0 }); render();
@@ -391,23 +400,29 @@ function renderPlay() {
   $('dock').hidden = $('frame').hidden = $('playInfo').hidden = $('ctlPlay').hidden = false;
   const v = PL.view, show = v && v.show;
   const t = PL.turn, darts = t ? t.darts : [], ask = darts.findIndex(d => d.ask);
+  if (PL.pick && (!canPick() || PL.state === 'pull')) PL.pick = false;
+  $('playInfo').className = 'play' + (v ? ' game' : '') + (!v || show.turn === null ? ' solo' : '');
+  document.querySelector('.chips').hidden = !!v && PL.game.mode === 'bull';
+  $('sumCap').textContent = !v ? (t && t.closed ? 'Letzte Aufnahme' : 'Aufnahme') : (show.name && (!t || t.closed || !turnFull()) ? show.name + ' · ' : '') + show.cap;
   $('sum').textContent = show ? show.big : total(t);
-  $('playInfo').classList.toggle('game', !!v);
+  $('turnCap').textContent = t && t.closed ? 'Letzte Aufnahme' : 'Aufnahme'; $('turnSum').textContent = t ? total(t) : '–';
   renderScore(show);
   $('playInfo').classList.toggle('old', !!t && t.closed);
   document.querySelectorAll('.chip').forEach((c, i) => {
     const d = darts[i];
     c.textContent = d ? field(d).label : '–';
-    c.className = 'chip' + (d ? ' set' : '') + (d && d.ask ? ' ask' : '') + (d && PL.sel === i ? ' sel' : '');
+    c.className = 'chip' + (d ? ' set' : '') + (d && d.ask ? ' ask' : '') + (d && PL.sel === i ? ' sel' : '') + (!d && i === (t && !t.closed ? darts.length : 0) && PL.state !== 'pull' && !(t && t.closed) ? ' next' : '');
     c.setAttribute('aria-label', d ? `Dart ${i + 1}: ${field(d).label}${d.ask ? ', unsicher' : ''}` : `Dart ${i + 1}: noch nicht geworfen`);
   });
   const n = t && !t.closed ? darts.length : 0, note = v && t && v.info.length ? lastOf(v.info).note : '', over = !!t && !t.closed && turnFull();
-  const aim = show ? show.text : '', who = show ? show.name || '' : '';
+  // gross: das nächste Feld, klein: wie es danach weitergeht
+  const aim = show ? show.aim : '', who = show ? show.name || '' : '', later = show && show.text ? show.text.split(' ').slice(1).join(', ') : '';
+  const goal = show && show.goal && !aim ? `Ziel ${show.goal}` : '';
   const off = S.source !== 'camera', find = searching();
   const [sig, main, sub] = find ? ['wait', off ? (S.starting ? 'Kamera startet' : 'Kamera ist aus') : PL.gone && PL.found ? 'Gefunden' : PL.empty || PL.old ? 'Scheibe verloren' : 'Suche Scheibe', off ? (S.starting ? 'Falls das Handy fragt: «Erlauben»' : 'Starten und «Erlauben» wählen') : S.hint || (PL.found ? 'Handy ruhig stehen lassen' : 'Handy so stellen, dass sie ganz im Bild ist')] : gameOver() && t.closed ? ['wait', 'Korrigieren', darts.some(d => d.ask) ? '' : 'Dart oben antippen, dann «Fertig»'] : {
     start: ['wait', 'Moment', 'Scheibe leer lassen'], motion: ['wait', 'Warten', 'Es bewegt sich noch etwas'],
-    ready: ['ready', aim || who || 'Wirf!', (aim || who ? 'Wirf! ' : '') + (n || v ? `Dart ${n + 1} von 3` : 'Neue Aufnahme')],
-    blocked: ['blocked', 'Stopp', 'Scheibe verdeckt oder Handy verschoben. Frei? Hier tippen'], pull: PL.manual ? ['pull', note || `${total(t)} Punkte`, '«Weiter» oder nächsten Dart eintippen'] : ['pull', 'Darts ziehen', `${note || `${total(t)} Punkte`} · Tippen = weiter`],
+    ready: ['ready', aim || who || 'Wirf!', [show && show.tie ? 'Gleichstand, nochmals' : '', later ? `dann ${later}` : goal, aim || who ? 'Wirf!' : '', PL.game && PL.game.mode === 'bull' ? '' : n || v ? `Dart ${n + 1} von 3` : 'Neue Aufnahme'].filter(Boolean).join(' · ')],
+    blocked: ['blocked', 'Stopp', 'Scheibe verdeckt oder Handy verschoben. Frei? Hier tippen'], pull: PL.manual ? ['pull', note || `${total(t)} Punkte`, '«Weiter» oder nächsten Dart eintippen'] : ['pull', PL.game && PL.game.mode === 'bull' ? 'Dart ziehen' : 'Darts ziehen', `${note || `${total(t)} Punkte`} · Tippen = weiter`],
   }[PL.state];
   $('goWho').textContent = PL.state === 'ready' && aim && !PL.flash && !gameOver() ? who : '';
   const big = !find && PL.flash || main;
@@ -424,7 +439,13 @@ function renderPlay() {
 
   const box = $('ask');
   box.hidden = ask < 0 || !!PL.drag;
-  $('go').hidden = !box.hidden;                    // Rückfrage braucht den Platz, das Signal steht dann oben und im Rahmen
+  const pick = PL.pick && box.hidden && !find; $('aimBox').hidden = !pick;
+  if (pick) {
+    const st = v.st, list = Modes.choices(st.rest, 3 - st.n, st.dbl, st.pl[st.p].aim);
+    $('aimOpts').replaceChildren(...list.map(l => { const b = document.createElement('button'); b.className = 'btn' + (l === show.goal ? ' primary' : ''); b.textContent = l; b.onclick = () => setPick(l); return b; }));
+  }
+  $('aimEdit').hidden = !(sig === 'ready' && canPick() && !PL.flash);
+  $('go').hidden = !box.hidden || pick;                    // Rückfrage braucht den Platz, das Signal steht dann oben und im Rahmen
   $('playStat').textContent = box.hidden ? '' : main;
   if (ask >= 0) {
     const d = darts[ask];
@@ -441,7 +462,7 @@ function renderPlay() {
   $('btnBounce').textContent = PL.sel != null ? 'Löschen' : 'Abpraller';
   $('btnBounce').disabled = find || PL.sel == null && (PL.state === 'start' || (over && !PL.manual) || gameOver());
   const idle = !t || t.closed;
-  $('btnNext').textContent = PL.sel != null || gameOver() ? 'Fertig' : idle && v && (PL.manual || PL.state === 'ready' && !PL.visible) ? 'Alle daneben' : 'Weiter';
+  $('btnNext').textContent = PL.sel != null || gameOver() ? 'Fertig' : idle && v && (PL.manual || PL.state === 'ready' && !PL.visible) ? (PL.game.mode === 'bull' ? 'Daneben' : 'Alle daneben') : 'Weiter';
   $('btnNext').disabled = find || PL.sel == null && !gameOver() && (PL.state === 'start' || PL.manual && idle && !v);
   if (find && l.dock.left === '0' && l.dock.top !== '0') { // hoch: Hinweis schmal halten, damit man das Kamerabild sieht
     const h = $('btnEmpty').hidden ? 104 : 180; Object.assign($('dock').style, { top: stage.clientHeight - h + 'px', height: h + 'px' });
@@ -454,7 +475,8 @@ function renderPlay() {
 // Zeile unter der grossen Zahl: Spieler oder Zwischenstand
 function renderScore(show) {
   const s = $('score'); s.hidden = !show; if (!show) return;
-  s.className = 'score' + (show.tiles ? ' tiles' : '');
+  s.className = 'score' + (show.tiles ? ' tiles' + (show.tiles.length > 2 ? ' many' : '') : '');
+  if (!show.tiles && !show.stat) s.hidden = true;
   if (!show.tiles) { s.textContent = show.stat; return; }
   s.replaceChildren(...show.tiles.map(p => {
     const e = document.createElement('div'), n = document.createElement('span'), b = document.createElement('b');
@@ -478,11 +500,12 @@ function drawAim(label, f, g = ctx) {
 // Platz aufteilen: Scheibe plus Feld fürs Signal, darunter (hoch) oder daneben (quer)
 function playLayout() {
   const W = stage.clientWidth, H = stage.clientHeight, m = 6;
-  if (W > H * 1.15) {
+  const pad = W >= 700 && H > 500, low = pad ? 220 : 150;   // iPad: höheres Signalfeld
+  if (W > H * 1.15 && !(pad && W - H < 260)) {
     const size = Math.min(H, W - 200) - 2 * m, w = W - size - 2 * m;
     return { size, cx: W - m - size / 2, cy: H / 2, dock: { left: '0', top: '0', width: w + 'px', height: H + 'px' } };
   }
-  const size = Math.min(W, H - 150) - 2 * m, h = H - size - 2 * m;
+  const size = Math.min(W, H - low) - 2 * m, h = H - size - 2 * m;
   return { size, cx: W / 2, cy: m + size / 2, dock: { left: '0', top: H - h + 'px', width: W + 'px', height: h + 'px' } };
 }
 
