@@ -24,4 +24,13 @@ ok(A([near('T19', 12, 5), near('T19', -15, 20), near('T19', 5, -25)], ['T20', 'T
 ok(A([near('T20', 30, 5), near('T20', -25, 10), near('T20', 5, -25)], ['T20', 'T20', 'T20'], [true, true, true]) === 'T20,T20,T20', 'gestreut um T20');
 ok(A([near('T20', 5, 5), near('T19', 3, 3)], ['T20', 'T20'], [true, true]) === 'T20,', 'ein Dart woanders');
 ok(A([near('D16', 5, 5)], ['D16'], [false]) === 'D16', 'Checkout');
+// Hinweise: klare Fehler finden, ohne Fehler still bleiben
+const game = (n, f) => Array.from({ length: n }, (_, i) => { const [dx, dy] = f(i, i / n); return { aim: 'T20', dx, dy, k: i % 3, hit: false }; });
+const share = (n, f, re) => { let c = 0; for (let i = 0; i < 300; i++) if (Stats.tips(game(n, f)).some(t => re.test(t.text))) c++; return c / 300; };
+const g0 = s => [s * nd(), s * nd()];
+const quote = { ohne: 1 - share(30, () => g0(20), /gleichmässig/), rechts: share(30, () => { const [a, b] = g0(18); return [a + 14, b]; }, /rechts/), links: share(30, () => { const [a, b] = g0(18); return [a + 14, b]; }, /links/),
+  unten: share(30, () => { const [a, b] = g0(18); return [a, b + 12]; }, /unter dem Triple/), muede: share(45, (i, t) => g0(10 + 20 * t), /gegen Ende grösser/), dritter: share(60, i => g0(i % 3 === 2 ? 32 : 14), /dritter Dart/), hoehe: share(30, () => [10 * nd(), 24 * nd()], /in der Höhe/) };
+print(JSON.stringify(quote));
+ok(quote.ohne < 0.15 && quote.links === 0 && quote.rechts > 0.85 && quote.unten > 0.75 && quote.muede > 0.6 && quote.dritter > 0.8 && quote.hoehe > 0.85, 'Hinweise');
+ok(Stats.tips(game(8, () => [20, 0])).length === 0, 'zu wenige für Hinweise');
 print(bad ? bad + ' falsch' : `Alle ${n} Prüfungen ok`);

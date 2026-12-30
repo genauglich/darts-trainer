@@ -115,6 +115,22 @@ const Home = (() => {
     return box('prow', i, p && p.id !== 'me' ? el('button', 'btn', 'Entfernen', () => { players = players.filter(x => x !== p); sel = sel.filter(x => x !== p.id); if (!sel.length) sel = ['me']; edit = null; store(); show(); }) : null, el('button', 'btn primary', 'OK', ok));
   }
 
+  // Kurze Leseanleitung zur Grafik
+  function explain(around, m) {
+    const d = el('details', 'explain'), li = (c, t) => { const e = box('leg', el('i', c), el('span', '', t)); return e; };
+    d.open = around; d.append(el('summary', '', 'So liest du die Grafik'));
+    d.append(el('p', '', around ? 'Alle Ziele sind übereinandergelegt: Die Mitte ist immer die Mitte des Felds, auf das du gezielt hast, zum Beispiel die Mitte der T20. Jeder Punkt zeigt, wie weit und in welche Richtung ein Dart davon weg war. Die Ringe geben den Abstand in Millimetern an.'
+      : 'Jeder Punkt ist ein Dart, dort wo er steckte.'));
+    d.append(li('hit', 'Treffer: Der Dart steckt im Zielfeld. Bei einfachen Zahlen zählt das ganze Zahlenfeld.'), li('miss', 'Nicht im Zielfeld, auch wenn es nur ein Millimeter war.'));
+    if (m) d.append(li('mid', 'Deine Mitte: Dort liegen deine Darts im Durchschnitt.' + (m.n >= 5 ? ' In der weissen Ellipse stecken rund zwei Drittel der Darts. Je kleiner sie ist, desto ruhiger wirfst du.' : '')));
+    return d;
+  }
+  function tipBox(darts) {
+    const t = Stats.tips(darts), n = darts.filter(d => d.aim).length;
+    if (!t.length) return [el('p', 'about small', `Tipps gibt es ab ${Stats.MIN} Darts mit klarem Ziel, bisher ${n === 1 ? 'ist es einer' : 'sind es ' + n}.`)];
+    return [el('h3', '', 'Das fällt auf'), ...t.map(x => box('tip', el('b', '', x.text), el('span', '', x.tip)))];
+  }
+
   // Trefferkarte mit Streuung, pro Person und Ziel
   function hitMap() {
     const g = PL.game, info = PL.view.info, all = g.players.map((_, p) => Stats.collect(g, info, p));
@@ -138,7 +154,9 @@ const Home = (() => {
         few.childNodes.length ? few : null,
         m ? segment([[false, 'Auf der Scheibe'], [true, 'Rund ums Ziel']], around, v => { around = v; fill(); }) : null, cv,
         m ? box('rows', row('Ziel getroffen', `${m.hits} von ${m.n}`), row('Im Schnitt neben dem Ziel', `${Math.round(m.off)} mm`), row('Deine Mitte liegt', Stats.drift(m)), row('Streuung um deine Mitte', `${Math.round(m.spread)} mm`)) : null,
-        el('p', 'about small', [around ? 'Alle Ziele übereinandergelegt, das Ziel ist in der Mitte.' : '', 'Grün = Ziel getroffen.', m ? 'Weisses Kreuz = deine Mitte' + (m.n >= 5 ? ', in der Ellipse liegen rund zwei Drittel der Darts.' : '.') : 'Für die Streuung braucht es mindestens 3 Darts auf ein Ziel.',
+        explain(around, m),
+        ...tipBox(all[who].darts),
+        el('p', 'about small', [!m ? 'Für die Streuung braucht es mindestens 3 Darts auf ein Ziel.' : '',
           Stats.GUESS.includes(g.mode) ? 'Als Ziel gilt dein Standard-Ziel, beim Checkout der empfohlene Weg. Liegt eine Aufnahme klar um ein anderes Triple, gilt dieses.' : '', blind ? `${blind} ${blind === 1 ? 'Dart' : 'Darts'} ohne Position (Abpraller oder eingetippt).` : ''].filter(Boolean).join(' '))].filter(Boolean));
     };
     fill();

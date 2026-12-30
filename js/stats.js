@@ -36,7 +36,7 @@ const Stats = (() => {
         if (d.bounce || d.x == null) { blind++; return; }
         const aim = aims[k];
         const c = aim && center(aim), s = Board.score(d.x, d.y), a = aim && Modes.parse(aim);
-        out.push({ x: d.x, y: d.y, aim, dx: c ? d.x - c[0] : null, dy: c ? d.y - c[1] : null, hit: !!a && s.num === a.num && (a.mult === 1 || s.mult === a.mult) });
+        out.push({ x: d.x, y: d.y, k, aim, dx: c ? d.x - c[0] : null, dy: c ? d.y - c[1] : null, hit: !!a && s.num === a.num && (a.mult === 1 || s.mult === a.mult) });
       });
     });
     return { darts: out, blind };
@@ -58,6 +58,46 @@ const Stats = (() => {
     if (x >= 2) p.push(`${x} mm ${m.mx < 0 ? 'links' : 'rechts'}`);
     if (y >= 2) p.push(`${y} mm ${m.my < 0 ? 'hoch' : 'tief'}`);
     return p.join(', ') || 'genau in der Mitte';
+  }
+
+  // 1-2 Hinweise in Worten: [Beobachtung, Tipp]. Nur was sich klar vom Zufall abhebt.
+  const MIN = 9;
+  function tips(darts) {
+    const a = darts.filter(d => d.aim), n = a.length, m = measure(a), out = [];
+    if (n < MIN) return [];
+    const mean = (l, f) => l.reduce((s, d) => s + f(d), 0) / l.length, sd = (l, f) => { const c = mean(l, f); return Math.sqrt(l.reduce((s, d) => s + (f(d) - c) ** 2, 0) / Math.max(1, l.length - 1)); };
+    const X = d => d.dx, Y = d => d.dy, own = d => Math.hypot(d.dx - m.mx, d.dy - m.my), sx = sd(a, X), sy = sd(a, Y), mm = v => `${Math.round(Math.abs(v))} mm`;
+    const how = v => Math.abs(v) < 15 ? 'knapp' : 'deutlich';
+    const add = (score, text, tip) => out.push({ score, text, tip });
+    // Unterschied zweier Gruppen in Standardfehlern
+    const gap = (p, q, f) => (mean(q, f) - mean(p, f)) / Math.max(0.5, Math.hypot(sd(p, f) / Math.sqrt(p.length), sd(q, f) / Math.sqrt(q.length)));
+
+    const zx = Math.abs(m.mx) / Math.max(0.5, sx / Math.sqrt(n)), zy = Math.abs(m.my) / Math.max(0.5, sy / Math.sqrt(n));
+    if (Math.abs(m.mx) > 5 && zx > 2.6) {
+      const r = m.mx > 0; add(zx, `Du triffst meist ${how(m.mx)} ${r ? 'rechts' : 'links'} vom Ziel (im Schnitt ${mm(m.mx)}).`, `Achte darauf, dass Ellbogen und Hand gerade aufs Ziel zeigen. Bleibt es so, steh ein paar Zentimeter weiter ${r ? 'links' : 'rechts'}.`);
+    }
+    if (Math.abs(m.my) > 5 && zy > 2.6) {
+      const low = m.my > 0, t20 = a.filter(d => d.aim === 'T20').length > n / 2;
+      add(zy, low ? `Du landest oft ${how(m.my)} unter ${t20 ? 'dem Triple' : 'dem Ziel'} (im Schnitt ${mm(m.my)} zu tief).` : `Du landest oft ${how(m.my)} über ${t20 ? 'dem Triple' : 'dem Ziel'} (im Schnitt ${mm(m.my)} zu hoch).`,
+        low ? 'Halte den Ellbogen oben und streck den Arm nach dem Loslassen ganz durch, bis die Finger aufs Ziel zeigen.' : 'Lass den Dart einen Hauch später los und wirf nicht fester als nötig.');
+    }
+    if (n >= 18) {
+      const k = Math.floor(n / 3), p = a.slice(0, k), q = a.slice(-k), z = gap(p, q, own), v1 = Math.round(mean(p, own)), v2 = Math.round(mean(q, own));
+      if (z > 2.4 && v2 > v1 * 1.25) add(z + 1, `Deine Streuung wird gegen Ende grösser (${v1} → ${v2} mm).`, 'Nimm dir vor jeder Aufnahme einen ruhigen Atemzug und spiel lieber zwei kurze Spiele als ein langes.');
+      if (z < -2.4 && v1 > v2 * 1.25) add(-z, `Du wirst im Lauf des Spiels genauer (${v1} → ${v2} mm).`, 'Wirf dich vor dem ersten Spiel fünf Minuten ein, dann startest du schon so gut.');
+    }
+    const g = [0, 1, 2].map(k => a.filter(d => d.k === k));
+    if (g[0].length > 7 && g[2].length > 7) {
+      const D = d => Math.hypot(d.dx, d.dy), z = gap(g[0], g[2], D), v1 = Math.round(mean(g[0], D)), v3 = Math.round(mean(g[2], D));
+      if (z > 2.4 && v3 > v1 * 1.25) add(z, `Dein dritter Dart liegt weiter daneben als der erste (${v3} statt ${v1} mm).`, 'Setz vor dem dritten Dart kurz ab und visier neu an, statt schnell nachzuwerfen.');
+      if (z < -2.4 && v1 > v3 * 1.25) add(-z, `Dein erster Dart liegt weiter daneben als der dritte (${v1} statt ${v3} mm).`, 'Visier den ersten Dart bewusst länger an. Er gibt den beiden anderen die Richtung.');
+    }
+    if (n >= 15) {
+      if (sy > 1.6 * sx) add(1.5 + sy / sx, `Du streust viel mehr in der Höhe (${mm(sy)}) als seitlich (${mm(sx)}).`, 'Das Tempo wechselt von Wurf zu Wurf. Wirf jeden Dart gleich zügig und lass immer am selben Punkt los.');
+      if (sx > 1.6 * sy) add(1.5 + sx / sy, `Du streust viel mehr seitlich (${mm(sx)}) als in der Höhe (${mm(sy)}).`, 'Halt den Oberkörper ruhig und führ den Arm wie ein Pendel gerade nach vorn.');
+    }
+    if (!out.length) add(0, `Deine Darts liegen gleichmässig ums Ziel, kein einseitiger Fehler (Streuung ${mm(m.spread)}).`, 'Jetzt lohnt sich reines Wiederholen: ein Scoring-Drill auf ein Feld macht die Gruppe enger.');
+    return out.sort((p, q) => q.score - p.score).slice(0, 2);
   }
 
   const dot = (g, x, y, r, c) => { g.beginPath(); g.arc(x, y, r, 0, 7); g.fillStyle = c; g.fill(); g.lineWidth = r / 3.5; g.strokeStyle = '#0d1220'; g.stroke(); };
@@ -94,5 +134,5 @@ const Stats = (() => {
     g.fillStyle = '#a3abbd'; for (let k = 1; k <= 4; k++) g.fillText(k * step + (k === 4 ? ' mm' : ''), c, c + (k * step - step * 0.2) * s);
   }
 
-  return { center, aimsOf, collect, measure, drift, drawMap, drawAround, GUESS };
+  return { center, aimsOf, collect, measure, tips, MIN, drift, drawMap, drawAround, GUESS };
 })();
