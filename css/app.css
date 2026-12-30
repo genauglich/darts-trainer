@@ -69,6 +69,9 @@ body { display: flex; flex-direction: column; height: 100dvh; overflow: hidden;
 .askbox { background: var(--bg); border: 2px solid var(--accent); border-radius: 16px; padding: 12px; font-size: 17px; line-height: 1.3; }
 .opts { display: grid; grid-template-columns: repeat(auto-fit, minmax(68px, 1fr)); gap: 8px; margin-top: 10px; }
 .opts .btn { font-size: 30px; }
+.askhead { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px; font-weight: 600; } .askhead .btn { min-height: 44px; padding: 0 12px; font-size: 20px; }
+#ask { padding: 8px 10px; } #ask { container-type: inline-size; } #askOpts { margin-top: 6px; } #askOpts .btn { min-height: 56px; }
+@container (max-width: 200px) { #askText { font-size: 15px; } .askhead .btn { width: 100%; padding: 0; font-size: 18px; min-height: 40px; } #askOpts { grid-template-columns: 1fr 1fr; gap: 6px; } #askOpts .btn { min-height: 48px; font-size: 26px; } }
 #aimBox { position: absolute; left: 18px; right: 18px; bottom: 8px; z-index: 3; } #aimOpts { grid-template-columns: repeat(auto-fit, minmax(60px, 1fr)); } #aimOpts .btn { min-height: 56px; }
 
 .cambar { position: absolute; left: 10px; right: 10px; top: 10px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; background: rgba(13,18,32,.85); border-radius: 14px; padding: 8px 10px; z-index: 2; touch-action: manipulation; }
