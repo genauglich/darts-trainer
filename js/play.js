@@ -203,6 +203,7 @@ function analyse() {
   saveImage(PL.turn.id);
   if (turnFull()) PL.wait = true;
   saveTurn();
+  Sound.dart(PL.turn.darts.some(d => d.ask)); clearTimeout(PL.callT); PL.callT = setTimeout(callTurn, 350);
   PL.state = PL.wait ? 'pull' : 'ready';
   PL.flash = field(PL.turn.darts[PL.turn.darts.length - 1]).label;   // kurz gross zeigen, was erkannt wurde
   clearTimeout(PL.flashT); PL.flashT = setTimeout(() => { PL.flash = ''; renderPlay(); }, 1200);
@@ -232,7 +233,17 @@ function newTurn() {
 }
 function closeTurn() {
   const t = PL.turn; if (!t || t.closed) return;
-  t.closed = true; PL.turns++; recount(); saveTurn();
+  t.closed = true; PL.turns++; recount(); saveTurn(); callTurn(true);
+  // 501: Rest ansagen, sobald ein Checkout möglich ist
+  if (PL.game && PL.game.mode === 'x01' && !PL.view.done && PL.view.show.text) Sound.need(PL.view.show.big, PL.view.show.name);
+}
+// Punkte ansagen, sobald die Aufnahme fertig ist. Nach einer Korrektur nochmals, falls sich etwas ändert.
+function callTurn(force) {
+  const t = PL.turn; if (!t || PL.drag || !force && (!(t.closed || turnFull()) || t.darts.some(d => d.ask))) return;
+  const extra = PL.game ? lastOf(PL.view.info).say : null, sig = JSON.stringify(extra || total(t));
+  if (t.said === sig) return;
+  t.said = sig;
+  if (extra) Sound.text(extra); else Sound.points(total(t));
 }
 function saveTurn() {
   const t = PL.turn; if (!t) return;
@@ -276,7 +287,7 @@ function changedByHand() {
     // Von Hand: letzter Wurf des Spiels schliesst die Aufnahme gleich ab
     if (PL.manual && PL.wait && !PL.drag && PL.game && Modes.replay({ ...PL.game, turns: [...PL.game.turns.slice(0, -1), { ...t, closed: true }] }, field).done) nextTurn();
   }
-  saveTurn(); renderPlay();
+  saveTurn(); callTurn(); renderPlay();
 }
 function nextTurn() { closeTurn(); if (PL.manual) { PL.wait = false; PL.state = 'ready'; } }
 // Dart eintragen. Bei einer geschlossenen Aufnahme beginnt eine neue, ausser man ergänzt sie bewusst (old).
@@ -300,7 +311,7 @@ function typeField(label) {
 // Letzten Dart zurücknehmen, auch über die Aufnahme hinaus
 function undo() {
   const t = PL.turn; if (!t) return;
-  if (t.darts.length) { t.darts.pop(); t.closed = false; }
+  if (t.darts.length) { t.darts.pop(); t.closed = false; t.said = ''; }
   if (!t.darts.length) {
     if (PL.game) PL.game.turns.pop();
     Store.remove('turns', t.id).catch(() => {}); Store.remove('images', t.id).catch(() => {});

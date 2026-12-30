@@ -42,6 +42,7 @@ const Home = (() => {
     if (S.source !== 'camera') kids.push(el('button', 'btn primary', 'Kamera starten', () => startCamera(false)));
     kids.push(box('cards', ...Object.keys(subs).map(m => card(Modes.LIST[m].name, last[m] ? 'Zuletzt: ' + last[m] : subs[m], () => open(m))),
       card('Frei werfen', 'Nur zählen', () => startPlay(null)),
+      card('Ton', Sound.opt.tone || Sound.opt.call ? 'Töne und Ansagen' : 'Ausgeschaltet', () => { S.view = 'sound'; show(); }),
       card('Kamera', 'Bild und Raster ansehen', () => { S.view = 'live'; render(); })));
     return kids;
   }
@@ -69,6 +70,16 @@ const Home = (() => {
     kids.push(box('row2', el('button', 'btn', 'Zurück', () => { store(); S.view = 'home'; show(); }), el('button', 'btn primary', 'Los', start)));
     return kids;
   }
+
+  // Einstellungen für Ton und Ansagen
+  function soundRows() {
+    const o = Sound.opt, pick = (k, vals) => segment(vals, o[k], v => { o[k] = v; Sound.save(); show(); }), on = [[true, 'Ein'], [false, 'Aus']];
+    const line = (t, k, vals = on) => box('srow', el('span', '', t), pick(k, vals));
+    return [line('Ton pro Dart', 'tone'), line('Punkte ansagen', 'call'), o.call ? line('Rest beim 501', 'rest') : null, o.call ? line('Sprache', 'lang', [['de', 'Deutsch'], ['en', 'Englisch']]) : null,
+      o.tone || o.call ? line('Lautstärke', 'vol', [[0.3, 'Leise'], [0.8, 'Mittel'], [1, 'Laut']]) : null];
+  }
+  const sound = () => [el('h2', '', 'Ton und Ansagen'), el('p', 'about', 'Klack = Dart gezählt. Zwei steigende Töne = unsicher, schau kurz nach.'), ...soundRows(), el('button', 'btn', 'Probehören', Sound.test),
+    el('p', 'about small', 'Hörst du nichts? Lautstärke am Handy aufdrehen und den Stummschalter an der Seite prüfen.'), el('button', 'btn primary', 'Fertig', () => { S.view = 'home'; show(); })];
 
   function nameRow(p) {
     const i = el('input', 'name'); i.maxLength = 10; i.placeholder = 'Name'; i.value = p ? p.name : ''; i.autocomplete = 'off'; i.setAttribute('aria-label', 'Name');
@@ -118,6 +129,7 @@ const Home = (() => {
     return [el('h2', '', done ? r.title : 'Zwischenstand'), el('div', 'rbig', r.big),
       hitMap(),
       box('rows', ...r.rows.map(([a, b, head]) => box(head ? 'rrow head' : 'rrow', el('span', '', a), el('b', '', b)))),
+      ...(done ? [] : [el('h3', '', 'Ton und Ansagen'), ...soundRows()]),
       ...(done ? [box('row2 stick', el('button', 'btn', 'Fertig', stopPlay), el('button', 'btn primary', 'Nochmal', again)), el('button', 'link', 'Letzten Dart korrigieren', () => { PL.fix = true; shown = null; renderPlay(); })]
         : [box('row2 stick', el('button', 'btn', 'Beenden', stopPlay), el('button', 'btn primary', 'Weiterspielen', () => { PL.paused = false; shown = null; renderPlay(); }))])];
   }
@@ -129,7 +141,7 @@ const Home = (() => {
     if (key !== shown) {
       shown = key; p.hidden = !want;
       const top = p.scrollTop;
-      p.replaceChildren(...(want ? { home, setup, result }[want]().filter(Boolean) : []));
+      p.replaceChildren(...(want ? { home, setup, sound, result }[want]().filter(Boolean) : []));
       p.scrollTop = p.dataset.page === want ? top : 0; p.dataset.page = want;
     }
     if (want === 'setup') $('setupCam').textContent = S.source === 'camera' ? (activeCalib() ? '' : 'Die Kamera sucht die Scheibe noch. Stell das Handy so auf, dass sie ganz im Bild ist.') : 'Mit «Los» startet die Kamera.';

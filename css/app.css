@@ -83,6 +83,7 @@ body { display: flex; flex-direction: column; height: 100dvh; overflow: hidden;
 .resume { display: grid; } .panel > .link, .resume .link { color: var(--muted); font-size: 16px; }
 .seg, .row2 { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; }
 .seg .btn { min-height: 54px; }
+.srow { display: grid; grid-template-columns: 1fr 1.5fr; align-items: center; gap: 10px; font-size: 18px; } .srow .btn { min-height: 48px; font-size: 19px; }
 .prow { display: flex; gap: 8px; } .prow .btn { min-height: 54px; padding: 0 12px; } .prow .who { flex: 1; text-align: left; overflow: hidden; text-overflow: ellipsis; } .prow .seg .btn { min-width: 58px; } .prow .pen { flex: none; width: 48px; padding: 0; }
 .name { flex: 1; min-width: 0; border-radius: 16px; border: 2px solid var(--accent); background: var(--panel); color: var(--text); font-size: 20px; padding: 0 14px; user-select: text; -webkit-user-select: text; }
 .hitmap { display: flex; flex-direction: column; gap: 10px; } .hitmap canvas { border-radius: 18px; width: 100%; max-width: 520px; align-self: center; }
