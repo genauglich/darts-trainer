@@ -39,6 +39,13 @@ const Home = (() => {
     const { mode: m, opts: o } = g.opts.next, pl = turnTo(g.players, i); stopPlay(); begin(m, o, pl);
   }
   function begin(m, o, pl) { shown = null; startPlay({ id: Date.now(), at: new Date().toISOString(), mode: m, opts: o, players: pl, turns: [] }); }
+  // Training aus dem Übungsplan direkt starten
+  function launch(m, o) {
+    const M = Modes.LIST[m], me = get('players', [{ id: 'me', name: 'Ich', start: 501 }]).find(p => p.id === 'me');
+    mode = m; begin(m, M.prepare ? M.prepare(o) : { ...o }, [{ ...me }]);
+  }
+  let ends = [];                                       // Zeitpunkte der gespeicherten Spiele
+  const fresh = () => { const t = get('backup', 0); return ends.filter(e => e > t).length; };
   function again() {
     const g = PL.game, M = Modes.LIST[g.mode], pl = g.players.length > 1 ? [...g.players.slice(1), g.players[0]] : g.players;
     stopPlay(); begin(g.mode, M.prepare ? M.prepare(g.opts) : g.opts, pl);
@@ -53,9 +60,12 @@ const Home = (() => {
     const card = (name, sub, go) => { const b = el('button', 'card', null, go); b.append(el('span', 'card-name', name), el('span', 'card-sub', sub)); return b; };
     const subs = { x01: 'Allein oder bis 4 Spieler', drill: 'T20 trainieren', bob: 'Alle Doppel', clock: '1 bis 20 und Bull', c121: 'Checkouts, immer höher', co: 'Zufälliger Rest', rand: 'Einzel, Doppel, Triple', halve: 'Treffen oder halbieren' };
     if (S.source !== 'camera') kids.push(el('button', 'btn primary', 'Kamera starten', () => startCamera(false)));
-    kids.push(box('cards', ...Object.keys(subs).map(m => card(Modes.LIST[m].name, last[m] ? 'Zuletzt: ' + last[m] : subs[m], () => open(m))),
+    // Ans Backup erinnern: 10 Spiele seit dem letzten Mal
+    if (fresh() >= 10) kids.push(el('button', 'btn', `Backup machen (${fresh()} neue Spiele)`, () => History.open('data')));
+    kids.push(box('cards', card('Verlauf', 'Fortschritt und Übungsplan', () => History.open('history')), ...Object.keys(subs).map(m => card(Modes.LIST[m].name, last[m] ? 'Zuletzt: ' + last[m] : subs[m], () => open(m))),
       card('Frei werfen', 'Nur zählen', () => startPlay(null)),
       card('Ton', Sound.opt.tone || Sound.opt.call ? 'Töne und Ansagen' : 'Ausgeschaltet', () => { S.view = 'sound'; show(); }),
+      card('Daten', 'Backup und Fotos', () => History.open('data')),
       card('Kamera', 'Bild und Raster ansehen', () => { S.view = 'live'; render(); })));
     return kids;
   }
@@ -209,13 +219,13 @@ const Home = (() => {
     if (key !== shown) {
       shown = key; p.hidden = !want;
       const top = p.scrollTop;
-      p.replaceChildren(...(want ? { home, setup, sound, result }[want]().filter(Boolean) : []));
+      p.replaceChildren(...(want ? { home, setup, sound, result, history: () => History.history(), data: () => History.data() }[want]().filter(Boolean) : []));
       p.scrollTop = p.dataset.page === want ? top : 0; p.dataset.page = want;
     }
     if (want === 'setup') $('setupCam').textContent = S.source === 'camera' ? (activeCalib() ? '' : 'Die Kamera sucht die Scheibe noch. Stell das Handy so auf, dass sie ganz im Bild ist.') : 'Mit «Los» startet die Kamera.';
     return want;
   }
 
-  Store.all('games').then(gs => { gs.forEach(g => { if (g.short) last[g.mode] = g.short; }); if (S.view === 'home') show(); }).catch(() => {});
-  return { update, last, title };
+  Store.all('games').then(gs => { gs.forEach(g => { if (g.short) last[g.mode] = g.short; }); ends = gs.map(g => g.id); if (S.view === 'home') show(); }).catch(() => {});
+  return { update, last, title, launch, ui: { el, box, segment, segmentWrap, show, get, set } };
 })();

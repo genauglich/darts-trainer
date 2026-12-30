@@ -200,7 +200,7 @@ function analyse() {
   });
   PL.sel = null; PL.ref = cur;
   PL.frames.push(frame('dart' + PL.turn.darts.length));
-  saveImage(PL.turn.id);
+  saveImage(PL.turn.id); PL.turn.cam = { pts: S.calib.pts, extra: S.calib.extra || [] };   // Lage passend zum Foto
   if (turnFull()) PL.wait = true;
   saveTurn();
   Sound.dart(PL.turn.darts.some(d => d.ask)); clearTimeout(PL.callT); PL.callT = setTimeout(() => { callTurn(); if (PL.game && PL.game.opts.per === 1 && PL.game.mode === 'rand' && !turnFull()) callAim(); }, 350);
@@ -250,12 +250,12 @@ function callTurn(force) {
 }
 function saveTurn() {
   const t = PL.turn; if (!t) return;
-  const c = PL.manual ? null : S.calib, g = PL.game, info = g ? lastOf(PL.view.info) : null, aims = info ? Stats.aimsOf(g.mode, t.darts, info) : [];
+  const c = t.cam || (PL.manual ? null : S.calib), g = PL.game, info = g ? lastOf(PL.view.info) : null, aims = info ? Stats.aimsOf(g.mode, t.darts, info) : [];
   saveGame();
   const rec = {
     id: t.id, at: t.at, session: t.session, mode: g ? g.mode : 'frei', game: g ? g.id : null, player: g ? g.players[info.p].id : 'me', closed: t.closed, total: total(t), size: size(),
     calib: c && { pts: c.pts, extra: c.extra || [] },   // Lage der Scheibe im Bild (0..1), damit lassen sich mm in Bildpunkte umrechnen
-    darts: t.darts.map((d, i) => ({ aim: aims[i] || null, x: d.bounce || d.x == null ? null : d.x, y: d.bounce || d.y == null ? null : d.y, field: field(d).label, value: field(d).value,
+    darts: t.darts.map((d, i) => ({ aim: aims[i] || null, ...(g && g.mode === 'halve' ? { goal: info.aims[i] || null } : {}), x: d.bounce || d.x == null ? null : d.x, y: d.bounce || d.y == null ? null : d.y, field: field(d).label, value: field(d).value,
       source: d.bounce ? 'abpraller' : !d.auto ? 'hand' : d.edited ? 'korrigiert' : 'erkannt', auto: d.auto || null, open: !!d.ask })),
   };
   Store.put('turns', rec).then(() => { PL.error = ''; }).catch(() => { PL.error = 'Speichern ging nicht. Ist der Speicher voll?'; renderPlay(); });

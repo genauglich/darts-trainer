@@ -1,5 +1,5 @@
 'use strict';
-const VERSION = '0.12.0';
+const VERSION = '0.13.0';
 const KEY = 'darts.calib';          // gespeicherte Kalibrierung
 const KEY_CAM = 'darts.camera';     // Kamera wurde schon einmal erlaubt
 const KEY_LENS = 'darts.lens';      // gewählte Kamera und Zoom: { id, label, zoom }

@@ -211,7 +211,7 @@ const Modes = (() => {
     if (l === '*D') return ['Beliebiges Doppel', 'Any double']; if (l === '*T') return ['Beliebiges Tripel', 'Any treble'];
     const f = parse(l); return f.num === 25 ? ['Bull', 'Bull'] : [['', '', 'Doppel ', 'Tripel '][f.mult] + f.num, ['', '', 'double ', 'treble '][f.mult] + f.num];
   }
-  const hits = (goal, f) => goal === '*D' ? f.mult === 2 : goal === '*T' ? f.mult === 3 : goal === 'Bull' ? f.num === 25 : parse(goal).mult === 1 ? f.num === parse(goal).num : f.label === goal;
+  const hits = (goal, f) => goal === 'Bull!' ? f.label === 'Bull' : goal === '*D' ? f.mult === 2 : goal === '*T' ? f.mult === 3 : goal === 'Bull' ? f.num === 25 : parse(goal).mult === 1 ? f.num === parse(goal).num : f.label === goal;
 
   LIST.rand = {
     name: 'Zufallsfelder', about: 'Die App gibt dir zufällige Felder vor. Am Schluss siehst du, wie genau du pro Feldtyp wirfst.', opts: [
@@ -220,6 +220,7 @@ const Modes = (() => {
       { key: 'n', label: 'Aufnahmen', def: 10, vals: [[5, '5'], [10, '10'], [20, '20']] }],
     prepare: (o, rnd = Math.random) => {
       const seq = [], len = o.per === 1 ? o.n * 3 : o.n; let bag = [];
+      if (o.fields && o.fields.length) return { ...o, seq: Array.from({ length: len }, (_, i) => o.fields[i % o.fields.length]) };   // aus dem Übungsplan
       while (seq.length < len) {
         if (!bag.length) bag = ['E', 'D', 'T'].sort(() => rnd() - 0.5);     // gemischt: alle drei Typen kommen gleich oft
         const l = TYPE[o.type === 'mix' ? bag[0] : o.type][0] + (1 + Math.floor(rnd() * 20));
@@ -321,6 +322,7 @@ const Modes = (() => {
       if ((i.over || t.closed) && M.note) i.note = M.note(st);
       if (M.say) i.say = M.say(st, i.over || t.closed);
       i.got = st.got || 0;
+      if (st.from != null) Object.assign(i, { from: st.from, pts: st.from - st.rest, out: st.res === 'out', used: used(st), dbl: st.dbl });   // für den Verlauf
       if (t.closed) { M.end(st); if (!st.done) begin(); }
     });
     const l = game.turns.length, open = l && !game.turns[l - 1].closed; st.pick = st.done || st.over ? '' : pickAt(open ? l - 1 : l);

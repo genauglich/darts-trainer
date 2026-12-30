@@ -17,6 +17,10 @@ const Store = (() => {
     put: (store, v) => run(store, 'readwrite', s => s.put(v)),
     remove: (store, id) => run(store, 'readwrite', s => s.delete(id)),
     all: store => run(store, 'readonly', s => s.getAll()),
+    get: (store, id) => run(store, 'readonly', s => s.get(id)),
+    keys: store => run(store, 'readonly', s => s.getAllKeys()),
+    putAll: (store, l) => run(store, 'readwrite', s => { l.forEach(v => s.put(v)); }),
+    removeAll: (store, ids) => run(store, 'readwrite', s => { ids.forEach(id => s.delete(id)); }),
     count: store => run(store, 'readonly', s => s.count()),
   };
 })();
